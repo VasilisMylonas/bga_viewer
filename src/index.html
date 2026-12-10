@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BGA Ballout Viewer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="left">
+  <h1>BGA Ballout Viewer <span>offline</span></h1>
+
+  <label class="file" id="fileLabel">
+    <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods">
+    Open CSV / Excel…<br><span class="hint">or drop a file anywhere</span>
+  </label>
+  <div class="fname" id="fname"></div>
+  <label class="row demos">Demo <select id="demoSel"><option value="">Load a demo…</option></select></label>
+
+  <div id="sourceBox" hidden>
+    <h2>Source</h2>
+    <label class="row" id="sheetRow">Sheet <select id="sheet"></select></label>
+    <label class="row">Header row <input type="number" id="headerRow" min="0" title="0 = no header row"></label>
+    <label class="row">X <select id="mapX"></select></label>
+    <label class="row">Y <select id="mapY"></select></label>
+    <label class="row">Pin <select id="mapPin"></select></label>
+    <label class="row">Bank <select id="mapBank"></select></label>
+    <label class="row">Name <select id="mapName"></select></label>
+    <label class="row" title="Comma-separated list of alternate names">Alt <select id="mapAlt"></select></label>
+    <label class="row" title="Per-ball net. Export adds a Net column if there is none.">Net <select id="mapNet"></select></label>
+    <label class="row" title="Per-bank voltage, repeated on every ball. Export adds a Voltage column if there is none.">Voltage <select id="mapVolt"></select></label>
+    <div id="srcMsg" class="hint"></div>
+  </div>
+
+  <h2>Orientation</h2>
+  <label class="row" title="How the X/Y numbers in the file were drawn">Data is <select id="srcConv">
+    <option value="top-up">Top · Y up (drawing)</option>
+    <option value="top-down">Top · Y down (screen)</option>
+    <option value="bottom-up">Bottom · Y up</option>
+    <option value="bottom-down">Bottom · Y down</option>
+  </select></label>
+  <div class="hint" style="margin:2px 0 4px">Check that the A1 corner ◤ and the +X/+Y arrows match the datasheet.</div>
+  <div class="hint" style="margin-top:8px">Show as</div>
+  <div class="seg" style="margin:6px 0">
+    <button id="vTop">Top view</button><button id="vBottom">Bottom view</button>
+  </div>
+  <div class="seg" style="margin:6px 0" id="rotSeg">
+    <button data-rot="0">0°</button><button data-rot="90">90°</button>
+    <button data-rot="180">180°</button><button data-rot="270">270°</button>
+  </div>
+  <div class="btns">
+    <button id="fit" title="Fit to window (F)">Fit</button>
+  </div>
+
+  <h2>Display</h2>
+  <label class="row">Color by <select id="colorMode">
+    <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
+  <label class="row">Find <input type="search" id="find" placeholder="Pin, name, alt, net  (/)"></label>
+  <div class="hint" id="findMsg"></div>
+
+  <h2>File</h2>
+  <div class="btns">
+    <button id="export" title="Download a copy of the file with the Net and Voltage columns filled in">Export</button>
+  </div>
+  <div class="hint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
+    filled in. Every sheet, row, column and formula is kept; cell formatting, charts and images are not.
+    The original file is never changed.</div>
+
+  <h2>Keys</h2>
+  <div class="hint">
+    <kbd>R</kbd>/<kbd>⇧R</kbd> rotate · <kbd>B</kbd> top/bottom · <kbd>F</kbd> fit<br>
+    <kbd>/</kbd> find · <kbd>Esc</kbd> deselect<br>
+    Wheel zoom · drag pan · click a ball to set its net · set bank voltages in the Banks panel
+  </div>
+</aside>
+
+<main id="main">
+  <canvas id="cv"></canvas>
+  <canvas id="compass" width="90" height="90"></canvas>
+  <div id="viewBadge">TOP VIEW</div>
+  <div id="empty">
+    <div class="big">Open a CSV or Excel ballout with X, Y, Pin, Bank columns</div>
+    <div>Drop the file here, or try a demo:</div>
+    <div class="btns" id="emptyDemos" style="justify-content:center;max-width:560px"></div>
+  </div>
+  <div id="tip"></div>
+  <div id="pop">
+    <div class="head"><b id="popPin"></b><span id="popBank"></span><button class="x" id="popClose">×</button></div>
+    <table class="info" id="popInfo"></table>
+    <h3>Net</h3>
+    <div class="set">
+      <input type="text" id="popNet" placeholder="Net name" list="netNames" autocomplete="off">
+      <datalist id="netNames"></datalist>
+      <button class="primary" id="popNetApply">Set</button>
+      <button id="popNetClear" title="Clear net">Clear</button>
+    </div>
+    <div id="popNetMsg"></div>
+  </div>
+</main>
+
+<aside class="right">
+  <h2 style="margin-top:4px">Banks <span id="bankCount"></span></h2>
+  <div class="banks" id="banks"><div class="hint">No data loaded.</div></div>
+  <datalist id="voltPresets"></datalist>
+  <h2>Nets <span id="netCount"></span></h2>
+  <div class="vlist" id="netlist"><div class="hint">Click a ball to set its net.</div></div>
+</aside>
+
+<footer>
+  <span id="stBalls">—</span><span id="stPitch"></span><span id="stSkip"></span>
+  <span class="sp"></span><span id="stCursor"></span>
+</footer>
+
+<!-- Third-party: SheetJS Community Edition (xlsx.full.min.js), Copyright (C) 2013-present SheetJS LLC.
+     Licensed under the Apache License 2.0; the full license text is in the "license-sheetjs" block below. -->
+<script id="license-sheetjs" type="text/plain" data-src="vendor/xlsx.LICENSE"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script id="demo-bga" type="text/plain" data-src="demo_bga.csv"></script>
+<script id="demo-vbga" type="text/plain" data-src="demo_vbga.csv"></script>
+<script id="demo-irregular" type="text/plain" data-src="demo_irregular.csv"></script>
+<script id="demo-staggered" type="text/plain" data-src="demo_staggered.csv"></script>
+<script id="demo-rect" type="text/plain" data-src="demo_rect.csv"></script>
+<script id="demo-sip" type="text/plain" data-src="demo_sip.csv"></script>
+<script id="demo-wlcsp" type="text/plain" data-src="demo_wlcsp.csv"></script>
+<script id="demo-large" type="text/plain" data-src="demo_large.csv"></script>
+<script id="demo-messy" type="text/plain" data-src="demo_messy.csv"></script>
+<script src="app.js"></script>
+</body>
+</html>

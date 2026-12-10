@@ -1,0 +1,14 @@
+Pin,X (mm),Y (mm),Bank,Name,Alt
+1,0,0,A,VDD,
+2,1,0,A,PA0,UART0_TX
+3,2,0,A,PA1,
+,0,1,B,,
+5,1,1,B,PB0,
+6,2,1,B,PB1,
+6b,2,1,B,PB1_DUP,
+7,n/a,2,C,PC0,
+8,1,2,C,PC1,
+9,2 mm,2,C,PC2,
+10,"0,0",3,C,PC3,
+,,,,,
+"Notes: rows 6/6b overlap, row 7 has no X",,,,,

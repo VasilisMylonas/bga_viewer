@@ -1,0 +1,931 @@
+"use strict";
+const $ = s => document.querySelector(s);
+const PRESETS = ['0.9', '1.0', '1.1', '1.2', '1.35', '1.5', '1.8', '2.5', '3.3', '5.0'];
+const VOLT_COLORS = {
+  '0.9': '#a78bfa', '1': '#60a5fa', '1.1': '#38bdf8', '1.2': '#22d3ee', '1.35': '#2dd4bf',
+  '1.5': '#4ade80', '1.8': '#a3e635', '2.5': '#facc15', '3.3': '#fb923c', '5': '#f87171',
+};
+const UNSET = '#3a404c';
+const JEDEC = 'ABCDEFGHJKLMNPRTUVWY';   // JEDEC row letters (no I O Q S X Z)
+
+const S = {
+  wb: null, fileName: '', textSep: ',', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
+  origin: { r: 0, c: 0 },                       // sheet cell of rows[0][0]
+  map: { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 }, yDown: false,
+  balls: [], banks: [], bankIdx: new Map(), selNet: null,
+  // The file is the only state: nothing is stored in the browser. Edits live in nets/volts until Export.
+  nets: {}, volts: {}, fileVolts: {},           // nets: ball key -> net; volts: bank -> voltage; fileVolts: from the file
+  cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
+  srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
+  colorMode: 'bank',
+  hover: null, selBank: null, found: [], findQ: '', findI: 0, popBall: null,
+};
+
+/* ---------------- file loading ---------------- */
+const isTextName = name => /\.(csv|tsv|txt)$/i.test(name);
+async function loadFile(file) {
+  if (!confirmDiscard()) return;
+  try {
+    let wb;
+    if (isTextName(file.name)) {
+      const text = await file.text();
+      const first = text.split(/\r?\n/, 1)[0];
+      S.textSep = /\.tsv$/i.test(file.name) || (first.includes('\t') && !first.includes(',')) ? '\t' : ',';
+      wb = XLSX.read(text, { type: 'string', raw: true });
+    } else {
+      // cellNF/cellStyles keep number formats and column widths; bookVBA keeps macros in .xlsm
+      wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
+    }
+    openWorkbook(wb, file.name, true);
+  } catch (e) { alert('Could not read file: ' + e.message); }
+}
+
+function openWorkbook(wb, name, confirmed = false) {
+  if (!confirmed && !confirmDiscard()) return;
+  if (!confirmed) S.textSep = ',';
+  S.wb = wb; S.fileName = name;
+  $('#sourceBox').hidden = false;
+  const sel = $('#sheet');
+  sel.innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
+  $('#sheetRow').style.display = wb.SheetNames.length > 1 ? '' : 'none';
+  // pick the first sheet that looks like a ballout
+  let best = wb.SheetNames[0], bestScore = -1;
+  for (const n of wb.SheetNames) {
+    const rows = sheetRows(n), h = detectHeader(rows);
+    if (h.score > bestScore) { bestScore = h.score; best = n; }
+  }
+  sel.value = best;
+  selectSheet(best);
+}
+
+// blank rows are kept so that rows[i] is sheet row origin.r + i (needed to write back)
+function sheetRows(name) {
+  return XLSX.utils.sheet_to_json(S.wb.Sheets[name], { header: 1, raw: true, defval: '', blankrows: true });
+}
+function sheetOrigin(name) {
+  const ref = S.wb.Sheets[name]['!ref'];
+  return ref ? XLSX.utils.decode_range(ref).s : { r: 0, c: 0 };
+}
+
+function selectSheet(name) {
+  S.sheet = name;
+  S.rows = sheetRows(name);
+  S.origin = sheetOrigin(name);
+  S.nets = {}; S.volts = {};
+  updateDirty();
+  const h = detectHeader(S.rows);
+  S.headerRow = h.row;
+  S.map = h.map;
+  refreshMapping();
+  rebuild(true);
+}
+
+const MAP_IDS = [['x', '#mapX'], ['y', '#mapY'], ['pin', '#mapPin'], ['bank', '#mapBank'], ['name', '#mapName'], ['alt', '#mapAlt'], ['net', '#mapNet'], ['volt', '#mapVolt']];
+const splitAlt = v => cellStr(v).split(/[,;\n]/).map(t => t.trim()).filter(Boolean);
+const HDR = {
+  x: /^(x|x[\s_.-]*(coord(inate)?|pos(ition)?|loc(ation)?)?\s*(\(.*\)|\[.*\])?|(pos|coord|loc)[\s_.-]*x)$/i,
+  y: /^(y|y[\s_.-]*(coord(inate)?|pos(ition)?|loc(ation)?)?\s*(\(.*\)|\[.*\])?|(pos|coord|loc)[\s_.-]*y)$/i,
+  pin: /^(pin|ball|pad|pin[\s_.-]*(no|num|number|id|#)|ball[\s_.-]*(no|num|number|id|#)|pad[\s_.-]*no)$/i,
+  volt: /^(volt(s|age)?|v|vcco|vccio|vio|(io|bank)[\s_.-]*volt(age)?|volt(age)?[\s_.-]*\(v\))$/i,
+  bank: /^(bank|io[\s_.-]*bank|bank[\s_.-]*(no|num|number|id|#|name)?)$/i,
+  name: /^(name|signal|(pin|ball|pad|signal)[\s_.-]*name)$/i,
+  alt: /^(alt|alts|alternates?|alt[\s_.-]*(func(tion)?s?|names?))$/i,
+  net: /^(net|nets|net[\s_.-]*name|netname|connection)$/i,
+};
+function detectHeader(rows) {
+  let best = { row: 0, score: 0, map: { x: 0, y: 1, pin: 2, bank: 3, name: -1, alt: -1, net: -1, volt: -1 } };
+  for (let r = 0; r < Math.min(rows.length, 40); r++) {
+    const map = { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 };
+    rows[r].forEach((c, i) => {
+      const s = String(c).trim();
+      for (const k in HDR) if (map[k] < 0 && HDR[k].test(s)) { map[k] = i; break; }
+    });
+    const score = Object.values(map).filter(v => v >= 0).length;
+    if (score > best.score) best = { row: r + 1, score, map };
+  }
+  if (best.score === 0) {
+    // no header found: assume X,Y,Pin,Bank order; header row only if first row is non-numeric
+    const first = rows[0] || [];
+    best.row = isFinite(num(first[0])) ? 0 : 1;
+  }
+  const ncol = Math.max(0, ...rows.slice(0, 50).map(r => r.length));
+  for (const k in best.map) if (best.map[k] >= ncol) best.map[k] = -1;
+  return best;
+}
+
+const colName = i => colLetter(i + S.origin.c);      // column index in rows -> sheet letter
+function colLetter(i) { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; }
+
+function refreshMapping() {
+  $('#headerRow').value = S.headerRow ? S.headerRow + S.origin.r : 0;   // shown as the sheet row number
+  const hdr = S.headerRow > 0 ? S.rows[S.headerRow - 1] || [] : [];
+  const ncol = Math.max(0, ...S.rows.slice(0, 200).map(r => r.length));
+  const opts = ['<option value="-1">(none)</option>'];
+  for (let i = 0; i < ncol; i++) {
+    const h = String(hdr[i] ?? '').trim();
+    opts.push(`<option value="${i}">${colName(i)}${h ? ' · ' + esc(h) : ''}</option>`);
+  }
+  for (const [k, id] of MAP_IDS) {
+    const sel = $(id);
+    sel.innerHTML = opts.join('');
+    sel.value = S.map[k];
+  }
+}
+
+/* ---------------- parsing ---------------- */
+function num(v) {
+  if (typeof v === 'number') return v;
+  let s = String(v ?? '').trim().replace(/\s*(mm|mils?|um|µm|in)$/i, '');
+  if (!s) return NaN;
+  if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
+  return Number(s);
+}
+function letterIndex(s) {
+  s = String(s).trim().toUpperCase();
+  if (!/^[A-Z]+$/.test(s)) return NaN;
+  const alpha = [...s].every(ch => JEDEC.includes(ch)) ? JEDEC : 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let n = 0;
+  for (const ch of s) n = n * alpha.length + alpha.indexOf(ch) + 1;
+  return n;
+}
+const cellStr = v => String(v ?? '').trim();
+
+function rebuild(fit) {
+  const { map } = S;
+  S.balls = []; S.banks = []; S.bankIdx = new Map();
+  S.hover = S.popBall = null; S.selNet = null; S.found = []; S.findQ = ''; S.selBank = null; hidePop(); $('#findMsg').textContent = '';
+  let msg = '';
+  if (map.x < 0 || map.y < 0) {
+    msg = 'Select the X and Y columns.';
+  } else {
+    const data = S.rows.slice(S.headerRow);
+    // An axis that isn't numeric (e.g. row letters) is converted to an index.
+    const xNum = data.every(r => cellStr(r[map.x]) === '' || isFinite(num(r[map.x])));
+    const yNum = data.every(r => cellStr(r[map.y]) === '' || isFinite(num(r[map.y])));
+    const conv = (v, isNum) => isNum ? num(v) : (isFinite(num(v)) ? num(v) : letterIndex(v));
+    let skipped = 0;
+    data.forEach((r, i) => {
+      const xv = r[map.x], yv = r[map.y];
+      if (cellStr(xv) === '' && cellStr(yv) === '') return;
+      let x = conv(xv, xNum), y = conv(yv, yNum);
+      if (!isFinite(x) || !isFinite(y)) { skipped++; return; }
+      if (!yNum) y = -y;        // row letters run top → bottom
+      if (S.yDown) y = -y;
+      const pin = map.pin >= 0 ? cellStr(r[map.pin]) : '';
+      const bank = map.bank >= 0 ? cellStr(r[map.bank]) : '';
+      const name = map.name >= 0 ? cellStr(r[map.name]) : '';
+      const alt = map.alt >= 0 ? splitAlt(r[map.alt]) : [];
+      const fileNet = map.net >= 0 ? cellStr(r[map.net]) : '';
+      const fileVolt = map.volt >= 0 ? normV(r[map.volt]) : '';
+      const rowNo = S.headerRow + i + 1;
+      const sheetRow = S.origin.r + S.headerRow + i;
+      S.balls.push({ x, y, pin, bank, name, alt, fileNet, fileVolt, row: r, rowNo, sheetRow, key: pin || '#' + (sheetRow + 1) });
+    });
+    $('#stSkip').textContent = skipped ? `${skipped} rows skipped (bad X/Y)` : '';
+    if (!S.balls.length) msg = 'No rows with valid X/Y in these columns.';
+    else if (map.bank < 0) msg = 'No Bank column selected: voltages cannot be assigned.';
+  }
+  $('#srcMsg').textContent = msg;
+  $('#srcMsg').className = msg ? 'warn' : 'hint';
+  $('#empty').style.display = S.balls.length ? 'none' : 'flex';
+  if (!S.balls.length) { $('#empty').style.display = S.wb ? 'none' : 'flex'; }
+
+  // banks, natural sort
+  const counts = new Map();
+  for (const b of S.balls) if (b.bank !== '') counts.set(b.bank, (counts.get(b.bank) || 0) + 1);
+  S.banks = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  S.banks.forEach((b, i) => S.bankIdx.set(b, { i, count: counts.get(b), color: bankColor(i) }));
+
+  const mixed = readFileVolts();
+  if (mixed.length && !msg) {
+    msg = `Mixed voltages in the file for bank ${mixed.join(', ')}: using the most common value (Export makes them consistent).`;
+    $('#srcMsg').textContent = msg; $('#srcMsg').className = 'warn';
+  }
+  geometry();
+  if (S.dups.length) {
+    const list = S.dups.slice(0, 4).map(([a, b]) => `${a.pin || '?'}/${b.pin || '?'}`).join(', ');
+    $('#srcMsg').textContent = ($('#srcMsg').textContent ? $('#srcMsg').textContent + ' ' : '') +
+      `${S.dups.length} pair(s) of balls at the same position: ${list}${S.dups.length > 4 ? ', …' : ''}.`;
+    $('#srcMsg').className = 'warn';
+  }
+  renderSide();
+  updateDirty();
+  updateStatus();
+  if (fit) fitView(); else draw();
+}
+
+function geometry() {
+  const B = S.balls;
+  if (!B.length) { S.bbox = null; return; }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const b of B) { x0 = Math.min(x0, b.x); x1 = Math.max(x1, b.x); y0 = Math.min(y0, b.y); y1 = Math.max(y1, b.y); }
+  S.cx = (x0 + x1) / 2; S.cy = (y0 + y1) / 2;
+
+  S.dups = [];
+  // Each ball's nearest-neighbour distance (sweep over x-sorted balls). A ball is drawn at 0.4x its own
+  // distance, so variable-pitch packages never overlap; S.pitch is the median, used for margins and labels.
+  const idx = B.map((_, i) => i).sort((a, b) => B[a].x - B[b].x);
+  const nn = [];
+  for (let k = 0; k < idx.length; k++) {
+    const p = B[idx[k]]; let best = Infinity, bestQ = null;
+    for (const dir of [-1, 1]) {
+      for (let j = k + dir; j >= 0 && j < idx.length; j += dir) {
+        const q = B[idx[j]], dx = q.x - p.x;
+        if (dx * dx >= best * best) break;
+        const d = Math.hypot(dx, q.y - p.y);
+        if (d <= 1e-9) { if (dir > 0) S.dups.push([p, q]); continue; }
+        if (d < best) { best = d; bestQ = q; }
+      }
+    }
+    p.nn = best; p.nnBall = bestQ;
+    if (isFinite(best)) nn.push(best);
+  }
+  nn.sort((a, b) => a - b);
+  S.pitch = nn.length ? nn[nn.length >> 1] : 1;
+  S.r = S.pitch * 0.4;
+  // A ball's own pitch: its nearest-neighbour distance, but not larger than the main pitch unless it is
+  // part of a coarser grid (see coarse()).
+  // A coarser grid: the nearest neighbour is >= 1.2x the main pitch, lies straight along X or Y (a
+  // checkerboard depopulation leaves diagonal neighbours, which don't count), and is itself that far from
+  // its own nearest neighbour (isolated mounting/thermal balls don't count either).
+  const coarse = b => {
+    const q = b.nnBall;
+    return b.nn >= 1.2 * S.pitch && q && q.nn >= b.nn * 0.85 &&
+      Math.min(Math.abs(q.x - b.x), Math.abs(q.y - b.y)) < 0.1 * b.nn;
+  };
+  const own = b => !isFinite(b.nn) ? S.pitch : coarse(b) ? b.nn : Math.min(b.nn, S.pitch);
+  S.pitchMin = Infinity; S.pitchMax = 0;
+  for (const b of B) {
+    const pb = own(b);
+    b.r = 0.4 * pb;
+    S.pitchMin = Math.min(S.pitchMin, pb); S.pitchMax = Math.max(S.pitchMax, pb);
+  }
+  const m = S.pitch * 0.5;
+  S.bbox = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+  for (const b of B) {
+    S.bbox.x0 = Math.min(S.bbox.x0, b.x - b.r - m); S.bbox.x1 = Math.max(S.bbox.x1, b.x + b.r + m);
+    S.bbox.y0 = Math.min(S.bbox.y0, b.y - b.r - m); S.bbox.y1 = Math.max(S.bbox.y1, b.y + b.r + m);
+  }
+
+  // pin-1 marker: ball named A1 / 1
+  S.pin1 = B.find(b => /^A0*1$/i.test(b.pin)) || B.find(b => /^0*1$/.test(b.pin)) || null;
+  if (!S.pin1) {
+    // A1 depopulated (chamfered corner): use the ball closest to it by name (A3, B2, C1 …)
+    let best = Infinity;
+    for (const b of B) {
+      const m = /^([A-Za-z]+)(\d+)$/.exec(b.pin); if (!m) continue;
+      const d = letterIndex(m[1]) + +m[2];
+      if (d < best) { best = d; S.pin1 = b; }
+    }
+  }
+
+  // row / column labels derived from pin names like "AB12"
+  S.gridLabels = [];
+  const parsed = B.map(b => /^([A-Za-z]+)\s*(\d+)$/.exec(b.pin));
+  if (parsed.filter(Boolean).length > B.length * 0.6) {
+    const groups = { L: new Map(), N: new Map() };
+    parsed.forEach((p, i) => {
+      if (!p) return;
+      for (const [k, key] of [['L', p[1].toUpperCase()], ['N', String(+p[2])]]) {
+        if (!groups[k].has(key)) groups[k].set(key, []);
+        groups[k].get(key).push(B[i]);
+      }
+    });
+    for (const k of ['L', 'N']) {
+      // median position: a few stray balls (e.g. mounting balls "MH1") don't move a row/column
+      let cents = [...groups[k]].map(([key, bs]) => ({ key, bs, x: median(bs.map(b => b.x)), y: median(bs.map(b => b.y)) }));
+      if (cents.length < 2) continue;
+      const vx = variance(cents.map(c => c.x)), vy = variance(cents.map(c => c.y));
+      // Rows must share a Y (columns an X). A row/column with over 25 % of its balls off that line is
+      // dropped; if over 10 % are dropped, the naming doesn't follow the geometry (e.g. separately
+      // named islands) and the whole set of labels is left out.
+      const tol = S.pitchMin * 0.25;
+      const straight = cents.filter(c => c.bs.filter(b => Math.abs(vy > vx ? b.y - c.y : b.x - c.x) > tol).length <= c.bs.length * 0.25);
+      if (straight.length < cents.length * 0.9) continue;
+      cents = straight;
+      cents.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+      const off = S.pitch * 0.75;
+      for (const c of cents) {
+        const { x0: bx0, x1: bx1, y0: by0, y1: by1 } = S.bbox;   // just outside the package outline
+        if (vy > vx) { S.gridLabels.push({ t: c.key, x: bx0 - off, y: c.y }, { t: c.key, x: bx1 + off, y: c.y }); }
+        else { S.gridLabels.push({ t: c.key, x: c.x, y: by1 + off }, { t: c.key, x: c.x, y: by0 - off }); }
+      }
+    }
+  }
+}
+function median(a) { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function variance(a) { const m = a.reduce((s, v) => s + v, 0) / a.length; return a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length; }
+
+/* ---------------- colors ---------------- */
+function hsl2hex(h, s, l) {
+  s /= 100; l /= 100;
+  const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
+  return '#' + f(0) + f(8) + f(4);
+}
+function bankColor(i) { return hsl2hex((i * 137.508 + 200) % 360, 62, 60); }
+function normV(v) {
+  const s = String(v ?? '').trim().replace(/\s*v$/i, '');
+  if (s === '') return '';
+  const n = Number(s.replace(',', '.'));
+  return isFinite(n) ? String(n) : s;
+}
+function voltColor(v) {
+  if (!v) return UNSET;
+  if (VOLT_COLORS[v]) return VOLT_COLORS[v];
+  let h = 0; for (const ch of v) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return hsl2hex(h % 360, 55, 62);
+}
+function hashColor(str) {
+  let h = 0; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return hsl2hex(h % 360, 55, 62);
+}
+function ballColor(b) {
+  if (S.colorMode === 'volt') return voltColor(voltOf(b.bank));
+  if (S.colorMode === 'net') { const n = netOf(b); return n ? hashColor(n) : UNSET; }
+  const bi = S.bankIdx.get(b.bank);
+  return bi ? bi.color : UNSET;
+}
+function textOn(hex) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 140 ? '#0b0d12' : '#e8ecf2';
+}
+const fmtV = v => v === '' || v == null ? '' : (isFinite(Number(v)) ? v + ' V' : v);
+
+/* ---------------- view transform ---------------- */
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+const ROT = { 0: [1, 0], 90: [0, -1], 180: [-1, 0], 270: [0, 1] };   // clockwise on screen
+const mirrored = () => S.srcSide !== S.dispSide;
+
+function toScreen(x, y) {
+  let dx = x - S.cx, dy = y - S.cy;
+  if (mirrored()) dx = -dx;
+  const [c, s] = ROT[S.rot];
+  const rx = dx * c - dy * s, ry = dx * s + dy * c;
+  return [W / 2 + S.panX + rx * S.scale, H / 2 + S.panY - ry * S.scale];
+}
+function toData(sx, sy) {
+  const rx = (sx - W / 2 - S.panX) / S.scale, ry = -(sy - H / 2 - S.panY) / S.scale;
+  const [c, s] = ROT[S.rot];
+  let dx = rx * c + ry * s; const dy = -rx * s + ry * c;
+  if (mirrored()) dx = -dx;
+  return [dx + S.cx, dy + S.cy];
+}
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  DPR = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  draw();
+}
+function fitView() {
+  if (!S.bbox) { draw(); return; }
+  const { x0, x1, y0, y1 } = S.bbox;
+  const pad = S.gridLabels.length ? S.pitch * 1.2 : 0;
+  const swap = S.rot === 90 || S.rot === 270;
+  const w = (x1 - x0) + 2 * pad, h = (y1 - y0) + 2 * pad;
+  const [sw, sh] = swap ? [h, w] : [w, h];
+  S.scale = Math.min((W - 40) / sw, (H - 40) / sh);
+  S.panX = 0; S.panY = 0;
+  draw();
+}
+
+/* ---------------- drawing ---------------- */
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#0f1115'; ctx.fillRect(0, 0, W, H);
+  drawCompass();
+  const badge = $('#viewBadge');
+  badge.textContent = (S.dispSide === 'top' ? 'TOP VIEW' : 'BOTTOM VIEW') + (S.rot ? ` · ${S.rot}°` : '');
+  badge.className = S.dispSide;
+  if (!S.balls.length || !S.bbox) return;
+
+  // package outline
+  const { x0, x1, y0, y1 } = S.bbox;
+  const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => toScreen(...p));
+  ctx.beginPath(); corners.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+  ctx.fillStyle = '#171b22'; ctx.fill();
+  ctx.strokeStyle = '#3a4250'; ctx.lineWidth = 1; ctx.stroke();
+
+  const rpx = S.r * S.scale;
+
+  // pin-1 corner marker
+  if (S.pin1) {
+    const p = toScreen(S.pin1.x, S.pin1.y);
+    let ci = 0, bd = Infinity;
+    corners.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; ci = i; } });
+    const c = corners[ci], a = corners[(ci + 1) % 4], b = corners[(ci + 3) % 4];
+    const L = Math.min(S.pitch * 0.8 * S.scale, 40);
+    const u = (q) => { const dx = q[0] - c[0], dy = q[1] - c[1], n = Math.hypot(dx, dy) || 1; return [c[0] + dx / n * L, c[1] + dy / n * L]; };
+    ctx.beginPath(); ctx.moveTo(...c); ctx.lineTo(...u(a)); ctx.lineTo(...u(b)); ctx.closePath();
+    ctx.fillStyle = '#c9d1dc'; ctx.fill();
+  }
+
+  // row / column labels
+  if (S.gridLabels.length) {
+    const fs = Math.max(8, Math.min(14, rpx * 0.9));
+    if (rpx > 3) {
+      ctx.fillStyle = '#7d8696'; ctx.font = `${fs}px ${getComputedStyle(document.body).getPropertyValue('--mono')}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      // skip a label that would overlap one already drawn (dense packages zoomed out show every 2nd, 3rd…)
+      const drawn = [];
+      for (const g of S.gridLabels) {
+        const [sx, sy] = toScreen(g.x, g.y), w = ctx.measureText(g.t).width + 4, h = fs + 2;
+        if (drawn.some(d => Math.abs(d.x - sx) * 2 < d.w + w && Math.abs(d.y - sy) * 2 < d.h + h)) continue;
+        drawn.push({ x: sx, y: sy, w, h });
+        ctx.fillText(g.t, sx, sy);
+      }
+    }
+  }
+
+  // balls (each with its own radius)
+  const mono = getComputedStyle(document.body).getPropertyValue('--mono');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const b of S.balls) {
+    const r = Math.max(b.r * S.scale, 0.8);
+    const [sx, sy] = toScreen(b.x, b.y);
+    if (sx < -r || sy < -r || sx > W + r || sy > H + r) continue;
+    const dim = (S.selBank !== null && b.bank !== S.selBank) || (S.selNet !== null && netOf(b) !== S.selNet);
+    ctx.globalAlpha = dim ? 0.22 : 1;
+    const col = ballColor(b);
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = col; ctx.fill();
+    if (S.selBank !== null && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
+    const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
+    if (t) {
+      ctx.fillStyle = textOn(col);
+      let f = Math.max(7, Math.min(13, r * 0.62));
+      ctx.font = `600 ${f}px ${mono}`;
+      const w = ctx.measureText(t).width, maxW = r * 1.85;
+      if (w > maxW) { f *= maxW / w; ctx.font = `600 ${f}px ${mono}`; }
+      ctx.fillText(t, sx, sy + 0.5);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  const rings = S.found.map(b => [b, '#ff5d8f', 3]);
+  rings.push([S.hover, '#ffffff', 2], [S.popBall, '#4fa3ff', 3]);
+  for (const [b, color, w] of rings) {
+    if (!b) continue;
+    const [sx, sy] = toScreen(b.x, b.y);
+    ctx.beginPath(); ctx.arc(sx, sy, Math.max(b.r * S.scale, 0.8) + 3, 0, Math.PI * 2);
+    ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke();
+  }
+}
+
+function drawCompass() {
+  const c = $('#compass'), g = c.getContext('2d');
+  const d = window.devicePixelRatio || 1;
+  if (c.width !== 90 * d) { c.width = 90 * d; c.height = 90 * d; c.style.width = '90px'; c.style.height = '90px'; }
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, 90, 90);
+  if (!S.balls.length) return;
+  const o = [45, 45];
+  const dir = (dx, dy) => {
+    const save = [S.scale, S.panX, S.panY]; S.scale = 1; S.panX = 0; S.panY = 0;
+    const a = toScreen(S.cx, S.cy), b = toScreen(S.cx + dx, S.cy + dy);
+    [S.scale, S.panX, S.panY] = save;
+    return [b[0] - a[0], b[1] - a[1]];
+  };
+  for (const [lbl, v, col] of [['+X', dir(1, 0), '#ef6f6f'], ['+Y', dir(0, S.yDown ? -1 : 1), '#6fd08c']]) {
+    const e = [o[0] + v[0] * 22, o[1] + v[1] * 22];
+    g.strokeStyle = g.fillStyle = col; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(...o); g.lineTo(...e); g.stroke();
+    const ang = Math.atan2(v[1], v[0]);
+    g.beginPath(); g.moveTo(...e);
+    g.lineTo(e[0] - 6 * Math.cos(ang - 0.45), e[1] - 6 * Math.sin(ang - 0.45));
+    g.lineTo(e[0] - 6 * Math.cos(ang + 0.45), e[1] - 6 * Math.sin(ang + 0.45)); g.fill();
+    g.font = '11px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(lbl, o[0] + v[0] * 34, o[1] + v[1] * 34);
+  }
+}
+
+/* ---------------- interaction ---------------- */
+function hit(sx, sy) {
+  const [x, y] = toData(sx, sy);
+  let best = null, bd = Infinity;
+  for (const b of S.balls) {
+    const d = (b.x - x) ** 2 + (b.y - y) ** 2;
+    if (d <= Math.max(b.r, 3 / S.scale) ** 2 && d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  drag = { x: e.offsetX, y: e.offsetY, px: S.panX, py: S.panY, moved: false };
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (drag) {
+    const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; cv.classList.add('dragging'); hideTip(); }
+    if (drag.moved) { S.panX = drag.px + dx; S.panY = drag.py + dy; if (S.popBall) placePop(); draw(); return; }
+  }
+  const b = hit(e.offsetX, e.offsetY);
+  if (b !== S.hover) { S.hover = b; draw(); }
+  cv.classList.toggle('over', !!b);
+  b ? showTip(b, e.offsetX, e.offsetY) : hideTip();
+  if (S.balls.length) { let [x, y] = toData(e.offsetX, e.offsetY); if (S.yDown) y = -y; $('#stCursor').textContent = `x ${fmtN(x)}  y ${fmtN(y)}`; }
+});
+cv.addEventListener('pointerup', e => {
+  const wasDrag = drag && drag.moved; drag = null; cv.classList.remove('dragging');
+  if (wasDrag) return;
+  const b = hit(e.offsetX, e.offsetY);
+  if (b) openPop(b); else { hidePop(); S.selBank = null; renderSide(); draw(); }
+});
+cv.addEventListener('pointerleave', () => { if (!drag) { S.hover = null; hideTip(); draw(); } });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!S.balls.length) return;
+  const f = Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
+  const k = Math.max(0.05, Math.min(200, f));
+  const mx = e.offsetX - W / 2, my = e.offsetY - H / 2;
+  S.panX = mx - (mx - S.panX) * k; S.panY = my - (my - S.panY) * k; S.scale *= k;
+  if (S.popBall) placePop();
+  draw();
+}, { passive: false });
+
+const fmtN = v => (Math.round(v * 1000) / 1000).toString();
+
+function showTip(b, x, y) {
+  const tip = $('#tip');
+  const hdr = S.headerRow > 0 ? S.rows[S.headerRow - 1] : [];
+  const used = new Set(Object.values(S.map));
+  let extra = '';
+  b.row.forEach((v, i) => {
+    if (used.has(i) || cellStr(v) === '') return;
+    extra += `<tr><td>${esc(cellStr(hdr[i]) || colName(i))}</td><td>${esc(cellStr(v))}</td></tr>`;
+  });
+  const v = voltOf(b.bank);
+  const net = netOf(b);
+  tip.innerHTML = `<b>${esc(b.pin || '(no pin)')}</b>` + (b.name ? ` <b style="font-weight:400">${esc(b.name)}</b>` : '') +
+    altHtml(b) +
+    `<table><tr><td>Net</td><td>${net ? '<b>' + esc(net) + '</b>' : '<span style="color:#8a93a3">unset</span>'}</td></tr>` +
+    `<tr><td>Bank</td><td>${esc(b.bank || '—')}</td></tr>` +
+    `<tr><td>Voltage</td><td>${v ? esc(fmtV(v)) : '<span style="color:#8a93a3">unset</span>'}</td></tr>` +
+    `<tr><td>X, Y</td><td>${esc(cellStr(b.row[S.map.x]))}, ${esc(cellStr(b.row[S.map.y]))}</td></tr>${extra}</table>`;
+  tip.style.display = 'block';
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = (x + 16 + tw > W ? x - tw - 12 : x + 16) + 'px';
+  tip.style.top = Math.min(y + 14, H - th - 4) + 'px';
+}
+function altHtml(b) {
+  if (!b.alt.length) return '';
+  const q = S.findQ;
+  return `<div class="alts" title="Alt names">${b.alt.map(a => `<span${q && a.toUpperCase().includes(q) ? ' class="hit"' : ''}>${esc(a)}</span>`).join('')}</div>`;
+}
+function hideTip() { $('#tip').style.display = 'none'; }
+
+/* ---------------- ball popover: name, alt, voltage (read-only), net ---------------- */
+$('#voltPresets').innerHTML = PRESETS.map(v => `<option value="${v}">`).join('');
+function openPop(b, focus = true) {
+  hideTip();
+  S.popBall = b;
+  S.selBank = b.bank !== '' ? b.bank : null;
+  $('#popPin').textContent = b.pin || '(no pin)';
+  $('#popBank').textContent = b.bank !== '' ? 'Bank ' + b.bank : 'No bank';
+  renderPopInfo();
+  renderPopNet();
+  $('#pop').style.display = 'block';
+  placePop();
+  renderSide();
+  scrollBankIntoView();
+  draw();
+  if (focus) setTimeout(() => $('#popNet').focus(), 0);
+}
+function renderPopInfo() {
+  const b = S.popBall; if (!b) return;
+  const muted = t => `<span style="color:#8a93a3">${t}</span>`;
+  const v = voltOf(b.bank);
+  const volt = v ? `<span class="nm">${esc(fmtV(v))}</span>`
+    : muted(b.bank !== '' ? 'unset (set it in the Banks panel)' : 'no bank');
+  $('#popInfo').innerHTML = `<tr><td>Name</td><td class="nm">${b.name ? esc(b.name) : muted('—')}</td></tr>` +
+    `<tr><td>Alt</td><td>${altHtml(b) || muted('—')}</td></tr>` +
+    `<tr><td>Voltage</td><td>${volt}</td></tr>`;
+}
+/* ---------------- nets ---------------- */
+function netOf(b) { return Object.prototype.hasOwnProperty.call(S.nets, b.key) ? S.nets[b.key] : b.fileNet; }
+function netUsers(net) { return net ? S.balls.filter(b => netOf(b) === net) : []; }
+function setNet(b, net) {
+  net = String(net ?? '').trim();
+  if (net === b.fileNet) delete S.nets[b.key]; else S.nets[b.key] = net;
+  updateDirty(); renderSide(); draw();
+  if (S.popBall === b) renderPopNet();
+}
+function renderPopNet() {
+  const b = S.popBall; if (!b) return;
+  const cur = netOf(b);
+  // suggest nets already used elsewhere
+  const names = new Set(); for (const o of S.balls) { const n = netOf(o); if (n) names.add(n); }
+  $('#netNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
+  if (document.activeElement !== $('#popNet')) $('#popNet').value = cur;
+  const others = netUsers(cur).filter(o => o !== b);
+  $('#popNetMsg').textContent = others.length
+    ? `Net ${cur} is also on ${others.length > 6 ? others.length + ' other balls' : others.map(o => o.pin).join(', ')}` : '';
+}
+$('#popNet').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { setNet(S.popBall, e.target.value); e.target.blur(); }
+  if (e.key === 'Escape') { hidePop(); S.selBank = null; renderSide(); draw(); }
+  e.stopPropagation();
+});
+$('#popNetApply').onclick = () => setNet(S.popBall, $('#popNet').value);
+$('#popNetClear').onclick = () => { $('#popNet').value = ''; setNet(S.popBall, ''); };
+
+function placePop() {
+  const p = $('#pop'), [sx, sy] = toScreen(S.popBall.x, S.popBall.y);
+  const pw = p.offsetWidth, ph = p.offsetHeight, off = S.popBall.r * S.scale + 12;
+  let x = sx + off, y = sy - ph / 2;
+  if (x + pw > W - 8) x = sx - off - pw;
+  x = Math.max(8, Math.min(W - pw - 8, x)); y = Math.max(8, Math.min(H - ph - 8, y));
+  p.style.left = x + 'px'; p.style.top = y + 'px';
+}
+function hidePop() { $('#pop').style.display = 'none'; S.popBall = null; }
+$('#popClose').onclick = () => { hidePop(); S.selBank = null; renderSide(); draw(); };
+
+function setVolt(bank, v) {
+  v = normV(v);
+  if (v === (S.fileVolts[bank] || '')) delete S.volts[bank]; else S.volts[bank] = v;
+  updateDirty(); renderSide(); renderPopInfo(); draw();
+}
+
+/* ---------------- side panel ---------------- */
+function renderSide() {
+  const el = $('#banks');
+  $('#bankCount').textContent = S.banks.length ? `(${S.banks.length})` : '';
+  if (!S.banks.length) {
+    el.innerHTML = `<div class="hint">${S.balls.length ? 'No banks found.' : 'No data loaded.'}</div>`;
+  } else {
+    el.innerHTML = S.banks.map(b => {
+      const bi = S.bankIdx.get(b), v = voltOf(b);
+      const col = S.colorMode === 'volt' ? voltColor(v) : bi.color;
+      return `<div class="bank${S.selBank === b ? ' sel' : ''}" data-b="${esc(b)}">
+        <span class="sw" style="background:${col}"></span><span class="nm" title="${esc(b)}">${esc(b)}</span>
+        <span class="ct">${bi.count}</span>
+        <input type="text" value="${esc(v)}" placeholder="— V" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`;
+    }).join('');
+  }
+  const byN = new Map();
+  for (const b of S.balls) { const n = netOf(b); if (n) { if (!byN.has(n)) byN.set(n, []); byN.get(n).push(b.pin || '#' + b.rowNo); } }
+  const ns = [...byN.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
+  $('#netCount').textContent = S.balls.length ? `(${assigned}/${S.balls.length} balls)` : '';
+  $('#netlist').innerHTML = ns.map(n => {
+    const pins = byN.get(n);
+    return `<div class="vrow${S.selNet === n ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
+      <span class="v" title="${esc(n)}" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
+      <span class="b">${pins.length > 12 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
+  }).join('') || '<div class="hint">Click a ball to set its net.</div>';
+}
+$('#netlist').addEventListener('click', e => {
+  const n = e.target.closest('.vrow')?.dataset.n; if (n == null) return;
+  S.selNet = S.selNet === n ? null : n; S.selBank = null;
+  hidePop(); renderSide(); draw();
+});
+$('#banks').addEventListener('click', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const row = e.target.closest('.bank'); if (!row) return;
+  const b = row.dataset.b;
+  S.selBank = S.selBank === b ? null : b;
+  hidePop(); renderSide(); draw();
+});
+$('#banks').addEventListener('change', e => { if (e.target.dataset.b != null) setVolt(e.target.dataset.b, e.target.value); });
+$('#banks').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
+  e.stopPropagation();
+});
+function scrollBankIntoView() {
+  const el = [...$('#banks').children].find(c => c.dataset.b === S.selBank);
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+function updateStatus() {
+  $('#stBalls').textContent = S.balls.length ? `${S.balls.length} balls · ${S.banks.length} banks` : '—';
+  const vp = S.pitchMax > S.pitchMin * 1.15;   // more than ~15 % spread: variable pitch
+  $('#stPitch').textContent = S.balls.length < 2 ? ''
+    : vp ? `variable pitch ${fmtN(S.pitchMin)}–${fmtN(S.pitchMax)}` : `pitch ≈ ${fmtN(S.pitch)}`;
+  if (!S.balls.length) $('#stCursor').textContent = '';
+}
+
+/* ---------------- voltages (per bank) ---------------- */
+function voltOf(bank) { return Object.prototype.hasOwnProperty.call(S.volts, bank) ? S.volts[bank] : (S.fileVolts[bank] || ''); }
+// The file repeats the bank voltage on every ball; take the most common value per bank.
+function readFileVolts() {
+  const tally = new Map();
+  for (const b of S.balls) {
+    if (b.bank === '' || !b.fileVolt) continue;
+    if (!tally.has(b.bank)) tally.set(b.bank, new Map());
+    const t = tally.get(b.bank); t.set(b.fileVolt, (t.get(b.fileVolt) || 0) + 1);
+  }
+  S.fileVolts = {};
+  const mixed = [];
+  for (const [bank, t] of tally) {
+    S.fileVolts[bank] = [...t].sort((x, y) => y[1] - x[1])[0][0];
+    if (t.size > 1) mixed.push(bank);
+  }
+  for (const k of Object.keys(S.volts)) if (S.volts[k] === (S.fileVolts[k] || '')) delete S.volts[k];
+  return mixed;
+}
+
+/* ---------------- changes not yet exported ---------------- */
+const pendingCount = () => Object.keys(S.nets).length + Object.keys(S.volts).length;
+function updateDirty() {
+  const n = pendingCount();
+  $('#fname').innerHTML = S.fileName ? esc(S.fileName) +
+    (n ? ` <span class="warn">· ${n} change${n > 1 ? 's' : ''} not exported</span>` : '') : '';
+  $('#export').classList.toggle('primary', n > 0);
+}
+function confirmDiscard() {
+  return !pendingCount() || confirm(`${S.fileName} has ${pendingCount()} change(s) that were not exported. Discard them?`);
+}
+window.addEventListener('beforeunload', e => { if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------------- export: a copy of the file with Net and Voltage filled in ---------------- */
+const BOOK_TYPES = { xlsx: 'xlsx', xlsm: 'xlsm', xlsb: 'xlsb', xls: 'biff8', ods: 'ods' };
+const extOf = name => (/\.([^.]+)$/.exec(name) || [, ''])[1].toLowerCase();
+
+// Puts the current nets and voltages into S.wb (in memory). Returns the Net/Voltage column indices.
+function writeIntoSheet() {
+  const ws = S.wb.Sheets[S.sheet], U = XLSX.utils;
+  const range = U.decode_range(ws['!ref'] || 'A1');
+  let next = range.e.c + 1;                                  // new columns go after the last used one
+  const netCol = S.map.net >= 0 ? S.map.net + S.origin.c : next++;
+  const voltCol = S.map.volt >= 0 ? S.map.volt + S.origin.c : next++;
+  const put = (r, c, v) => {
+    const addr = U.encode_cell({ r, c }), cell = ws[addr];
+    if (cellStr(cell?.v) === cellStr(v)) return;              // unchanged: leave the cell (and any formula) alone
+    if (v === '' || v == null) { delete ws[addr]; return; }
+    const isNum = typeof v === 'number';
+    ws[addr] = { t: isNum ? 'n' : 's', v, ...(cell?.z ? { z: cell.z } : {}) };
+  };
+  if (S.headerRow > 0) {
+    const hr = S.origin.r + S.headerRow - 1;
+    if (S.map.net < 0) put(hr, netCol, 'Net');
+    if (S.map.volt < 0) put(hr, voltCol, 'Voltage');
+  }
+  for (const b of S.balls) {
+    put(b.sheetRow, netCol, netOf(b));
+    if (b.bank === '') continue;                              // no bank: leave its voltage cell as it is
+    const v = voltOf(b.bank);
+    put(b.sheetRow, voltCol, v !== '' && isFinite(Number(v)) ? Number(v) : v);
+  }
+  range.e.c = Math.max(range.e.c, netCol, voltCol);
+  ws['!ref'] = U.encode_range(range);
+  return { net: netCol - S.origin.c, volt: voltCol - S.origin.c };
+}
+
+function serialize(name) {
+  const ext = extOf(name);
+  if (['csv', 'tsv', 'txt'].includes(ext)) {
+    const sep = ext === 'csv' ? ',' : ext === 'tsv' ? '\t' : S.textSep;
+    return new Blob([XLSX.utils.sheet_to_csv(S.wb.Sheets[S.sheet], { FS: sep })], { type: 'text/plain' });
+  }
+  const data = XLSX.write(S.wb, { bookType: BOOK_TYPES[ext] || 'xlsx', type: 'array', bookVBA: ext === 'xlsm' });
+  return new Blob([data], { type: 'application/octet-stream' });
+}
+
+function exportName() {
+  const m = /^(.*?)(\.[^.]+)?$/.exec(S.fileName);
+  return `${m[1] || 'ballout'}_export${m[2] || '.xlsx'}`;
+}
+function exportFile() {
+  if (!S.wb || !S.balls.length) return;
+  try {
+    // writes into the in-memory copy of the workbook only; the original file is untouched
+    const cols = writeIntoSheet();
+    download(serialize(exportName()), exportName());
+    // the in-memory sheet now holds the edits: re-read it so nothing is pending
+    S.rows = sheetRows(S.sheet);
+    S.map.net = cols.net; S.map.volt = cols.volt;
+    S.nets = {}; S.volts = {};
+    refreshMapping(); rebuild(false);
+  } catch (e) { alert('Export failed: ' + e.message); }
+}
+$('#export').onclick = exportFile;
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------------- controls ---------------- */
+$('#file').onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ''; };
+$('#sheet').onchange = e => { if (confirmDiscard()) selectSheet(e.target.value); else e.target.value = S.sheet; };
+$('#headerRow').onchange = e => {
+  S.headerRow = Math.max(0, Math.min(S.rows.length, parseInt(e.target.value) || 0));
+  refreshMapping(); rebuild(true);
+};
+for (const [k, id] of MAP_IDS) {
+  $(id).onchange = e => { S.map[k] = +e.target.value; rebuild(k === 'x' || k === 'y'); };
+}
+$('#srcConv').onchange = e => {
+  const [side, ydir] = e.target.value.split('-');
+  S.srcSide = side;
+  if (S.yDown !== (ydir === 'down')) { S.yDown = ydir === 'down'; rebuild(true); }
+  viewChanged();
+};
+$('#vTop').onclick = () => { S.dispSide = 'top'; viewChanged(); };
+$('#vBottom').onclick = () => { S.dispSide = 'bottom'; viewChanged(); };
+$('#rotSeg').onclick = e => { if (e.target.dataset.rot) { S.rot = +e.target.dataset.rot; viewChanged(); } };
+$('#fit').onclick = fitView;
+$('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
+// id -> label; each id needs a <script id="demo-ID" data-src="demo_ID.csv"> tag in index.html
+const DEMOS = [
+  ['bga', 'BGA 18×18, 0.8 mm'],
+  ['vbga', 'Variable pitch (VBGA)'],
+  ['irregular', 'Irregular: missing balls, islands'],
+  ['staggered', 'Staggered / hex rows'],
+  ['rect', 'Rectangular, 0.8 × 0.65 mm pitch'],
+  ['sip', 'Two-die SiP, separately named'],
+  ['wlcsp', 'WLCSP in microns'],
+  ['large', 'Large: 2,376 balls'],
+  ['messy', 'Messy data (warnings)'],
+];
+$('#demoSel').innerHTML += DEMOS.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('');
+$('#demoSel').onchange = e => { if (e.target.value) loadDemo(e.target.value); e.target.value = ''; };
+$('#emptyDemos').innerHTML = DEMOS.map(([id, t]) => `<button data-demo="${id}">${esc(t)}</button>`).join('');
+$('#emptyDemos').onclick = e => { const id = e.target.dataset.demo; if (id) loadDemo(id); };
+
+function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
+function viewChanged() {
+  $('#vTop').classList.toggle('on', S.dispSide === 'top');
+  $('#vBottom').classList.toggle('on', S.dispSide === 'bottom');
+  $('#rotSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.rot === S.rot));
+  fitView();
+  if (S.popBall) placePop();
+}
+
+$('#find').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.target.blur(); return; }
+  if (e.key !== 'Enter') return;
+  const q = e.target.value.trim().toUpperCase(); if (!q) return;
+  if (q !== S.findQ) {
+    S.findQ = q; S.findI = 0;
+    // exact pin/name/alt/net matches win; otherwise substring matches on name, alt and net
+    const fields = b => [b.name, netOf(b), ...b.alt].map(t => t.toUpperCase());
+    const exact = S.balls.filter(b => b.pin.toUpperCase() === q || fields(b).includes(q));
+    S.found = exact.length ? exact : S.balls.filter(b => fields(b).some(t => t.includes(q)));
+  } else if (S.found.length) {
+    S.findI = (S.findI + 1) % S.found.length;
+  }
+  if (!S.found.length) {
+    $('#findMsg').textContent = 'No match';
+    e.target.style.borderColor = '#e06060'; setTimeout(() => e.target.style.borderColor = '', 800); draw(); return;
+  }
+  $('#findMsg').textContent = S.found.length > 1 ? `${S.findI + 1} of ${S.found.length} — Enter for next` : '1 match';
+  const b = S.found[S.findI];
+  S.scale = Math.max(S.scale, 26 / b.r);
+  const [sx, sy] = toScreen(b.x, b.y);
+  S.panX += W / 2 - sx; S.panY += H / 2 - sy;
+  openPop(b, false);
+});
+$('#find').addEventListener('search', e => { if (!e.target.value) clearFind(); });
+function clearFind() { S.found = []; S.findQ = ''; $('#findMsg').textContent = ''; draw(); }
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'r') rotate(e.shiftKey ? -90 : 90);
+  else if (k === 'b') { S.dispSide = S.dispSide === 'top' ? 'bottom' : 'top'; viewChanged(); }
+  else if (k === 'f') fitView();
+  else if (e.key === '/') { e.preventDefault(); $('#find').focus(); $('#find').select(); }
+  else if (e.key === 'Escape') { hidePop(); S.selBank = null; S.selNet = null; $('#find').value = ''; clearFind(); renderSide(); }
+});
+
+// drag & drop anywhere
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drop'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drop'); } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('drop');
+  const f = e.dataTransfer.files[0]; if (f) loadFile(f);
+});
+
+window.addEventListener('resize', resize);
+
+/* ---------------- demo ---------------- */
+function loadDemo(which = 'bga') {
+  // demo_<which>.csv is inlined by 'make'; unbuilt, src/index.html fetches it (works over http only)
+  const el = $('#demo-' + which);
+  const open = text => openWorkbook(XLSX.read(text, { type: 'string', raw: true }), `demo_${which}.csv`);
+  if (el.textContent.trim()) { open(el.textContent.replace(/^\n/, '')); return; }
+  fetch(el.dataset.src).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(open)
+    .catch(() => showError('Demo data not embedded: run make and open dist/bga_viewer.html.'));
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+
+function showError(msg) {
+  const el = $('#empty');
+  el.style.display = 'flex';
+  el.innerHTML = `<div class="big" style="color:#f5b041">${esc(msg)}</div>`;
+}
+window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
+
+viewChanged();
+resize();
+if (typeof XLSX === 'undefined') {
+  showError('Spreadsheet library not loaded: run make and open dist/bga_viewer.html.');
+}
