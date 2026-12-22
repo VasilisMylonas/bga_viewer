@@ -1,0 +1,47 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: dist is built from src
+        run: make -B && git diff --exit-code dist
+      - run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - run: make test
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: windows-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: cargo test --locked --release
+        working-directory: desktop
+      - run: cargo build --locked --release
+        working-directory: desktop
+      - name: The exe starts and shows its window
+        shell: pwsh
+        run: |
+          $file = (Resolve-Path tests/fixtures/formatted.xlsx).Path
+          $p = Start-Process desktop/target/release/bga_viewer.exe -ArgumentList "`"$file`"" -PassThru
+          Start-Sleep 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "exited with code $($p.ExitCode)" }
+          if ($p.MainWindowTitle -ne 'BGA Ballout Viewer') { throw "window title: '$($p.MainWindowTitle)'" }
+          $p.Kill()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bga_viewer-windows
+          path: desktop/target/release/bga_viewer.exe
+          if-no-files-found: error

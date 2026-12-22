@@ -2,6 +2,7 @@
 #
 #   make         -> dist/bga_viewer.html
 #   make test    -> build, then run the browser tests (needs Node and Playwright, see README)
+#   make exe     -> build, then the desktop app desktop/target/release/bga_viewer (needs Rust)
 #   make clean
 #
 # src/index.html links its parts normally (so it can also be opened while editing).
@@ -12,7 +13,7 @@
 
 SRC_DIR := src
 OUT     := dist/bga_viewer.html
-SOURCES := $(SRC_DIR)/index.html $(SRC_DIR)/style.css $(SRC_DIR)/app.js $(SRC_DIR)/xlsx_patch.js \
+SOURCES := $(SRC_DIR)/index.html $(SRC_DIR)/style.css $(SRC_DIR)/app.js $(SRC_DIR)/xlsx_patch.js $(SRC_DIR)/csv_patch.js $(SRC_DIR)/desktop.js \
            $(wildcard $(SRC_DIR)/demo_*.csv) \
            $(SRC_DIR)/vendor/xlsx.full.min.js $(SRC_DIR)/vendor/xlsx.LICENSE
 
@@ -39,7 +40,7 @@ function attr(s, name) {
 endef
 export INLINE_AWK
 
-.PHONY: all test clean
+.PHONY: all test exe clean
 all: $(OUT)
 
 $(OUT): $(SOURCES) Makefile
@@ -56,6 +57,9 @@ $(OUT): $(SOURCES) Makefile
 
 test: $(OUT)
 	node --test tests/*.test.js
+
+exe: $(OUT)
+	cd desktop && cargo test --locked && cargo build --locked --release
 
 clean:
 	rm -rf dist

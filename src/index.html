@@ -60,9 +60,10 @@
 
   <h2>File</h2>
   <div class="btns">
+    <button id="save" title="Save the nets and voltages into the file (Ctrl+S)" hidden disabled>Save</button>
     <button id="export" title="Download a copy of the file with the Net and Voltage columns filled in">Export</button>
   </div>
-  <div class="hint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
+  <div class="hint" id="fileHint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
     filled in. In .xlsx and .xlsm files everything else, including formatting, charts and
     images, stays as it is; .xls and .ods files lose their formatting.
     The original file is never changed.</div>
@@ -84,6 +85,7 @@
     <div>Drop the file here, or try a demo:</div>
     <div class="btns" id="emptyDemos" style="justify-content:center;max-width:560px"></div>
   </div>
+  <div id="notice" hidden><span id="noticeText"></span> <button id="noticeReload" hidden>Reload</button></div>
   <div id="tip"></div>
   <div id="pop">
     <div class="head"><b id="popPin"></b><span id="popBank"></span><button class="x" id="popClose">×</button></div>
@@ -126,6 +128,8 @@
 <script id="demo-large" type="text/plain" data-src="demo_large.csv"></script>
 <script id="demo-messy" type="text/plain" data-src="demo_messy.csv"></script>
 <script src="xlsx_patch.js"></script>
+<script src="csv_patch.js"></script>
 <script src="app.js"></script>
+<script src="desktop.js"></script>
 </body>
 </html>

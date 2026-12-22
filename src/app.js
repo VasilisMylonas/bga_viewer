@@ -1,4 +1,5 @@
 "use strict";
+const Desktop = window.__TAURI__ || null;     // set in the desktop app, see desktop.js
 const $ = s => document.querySelector(s);
 const PRESETS = ['0.9', '1.0', '1.1', '1.2', '1.35', '1.5', '1.8', '2.5', '3.3', '5.0'];
 const VOLT_COLORS = {
@@ -9,8 +10,8 @@ const UNSET = '#3a404c';
 const JEDEC = 'ABCDEFGHJKLMNPRTUVWY';   // JEDEC row letters (no I O Q S X Z)
 
 const S = {
-  wb: null, bytes: null,                        // bytes: the .xlsx/.xlsm file, edited in place on export
-  fileName: '', textSep: ',', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
+  wb: null, source: null, file: null,           // source: see parseFile(); file: the file on disk (desktop app only)
+  fileName: '', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
   origin: { r: 0, c: 0 },                       // sheet cell of rows[0][0]
   map: { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 }, yDown: false,
   balls: [], banks: [], bankIdx: new Map(), selNet: null,
@@ -27,18 +28,20 @@ const isTextName = name => /\.(csv|tsv|txt)$/i.test(name);
 async function loadFile(file) {
   if (!confirmDiscard()) return;
   try {
-    let wb, bytes = null;
-    if (isTextName(file.name)) {
-      const text = await file.text();
-      S.textSep = detectSep(text, /\.tsv$/i.test(file.name) ? '\t' : ',');
-      wb = XLSX.read(text, { type: 'string', raw: true, FS: S.textSep });
-    } else {
-      // cellNF/cellStyles keep number formats and column widths; bookVBA keeps macros in .xlsm
-      bytes = new Uint8Array(await file.arrayBuffer());
-      wb = XLSX.read(bytes, { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
-    }
-    openWorkbook(wb, file.name, true, bytes);
+    const { wb, source } = parseFile(file.name, new Uint8Array(await file.arrayBuffer()));
+    openWorkbook(wb, file.name, true, { source });
   } catch (e) { alert('Could not read file: ' + e.message); }
+}
+// source: what export changes the edited cells in; null for formats that can only be written anew (.xls, .ods)
+function parseFile(name, bytes) {
+  if (isTextName(name)) return parseText(CsvPatch.decode(bytes), /\.tsv$/i.test(name) ? '\t' : ',');
+  // cellNF/cellStyles keep number formats and column widths; bookVBA keeps macros in .xlsm
+  const wb = XLSX.read(bytes, { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
+  return { wb, source: /\.xls[xm]$/i.test(name) && XlsxPatch.isZip(bytes) ? { bytes } : null };
+}
+function parseText(decoded, fallbackSep = ',') {
+  const sep = detectSep(decoded.text, fallbackSep);
+  return { wb: XLSX.read(decoded.text, { type: 'string', raw: true, FS: sep }), source: { ...decoded, sep } };
 }
 
 // The separator that splits the first lines most consistently (quoted text is ignored). On a tie the comma
@@ -65,11 +68,9 @@ function detectSep(text, fallback) {
   return best;
 }
 
-function openWorkbook(wb, name, confirmed = false, bytes = null) {
+function openWorkbook(wb, name, confirmed = false, { source = null, file = null } = {}) {
   if (!confirmed && !confirmDiscard()) return;
-  if (!confirmed) S.textSep = ',';
-  S.wb = wb; S.fileName = name;
-  S.bytes = bytes && /\.xls[xm]$/i.test(name) && XlsxPatch.isZip(bytes) ? bytes : null;
+  Object.assign(S, { wb, source, file, fileName: name });
   $('#sourceBox').hidden = false;
   const sel = $('#sheet');
   sel.innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
@@ -82,6 +83,21 @@ function openWorkbook(wb, name, confirmed = false, bytes = null) {
   }
   sel.value = best;
   selectSheet(best);
+}
+
+// A newer version of the open file: keeps the sheet, columns and view if the table still looks the same.
+function reopenWorkbook(wb, { source, file }) {
+  const header = () => JSON.stringify([S.origin, S.headerRow && S.rows[S.headerRow - 1]]);
+  const { sheet, headerRow } = S, before = header();
+  if (!wb.SheetNames.includes(sheet)) { openWorkbook(wb, S.fileName, true, { source, file }); return; }
+  Object.assign(S, { wb, source, file });
+  $('#sheet').innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
+  $('#sheet').value = sheet;
+  $('#sheetRow').style.display = wb.SheetNames.length > 1 ? '' : 'none';
+  S.rows = sheetRows(sheet); S.origin = sheetOrigin(sheet);
+  if (headerRow > S.rows.length || header() !== before) { selectSheet(sheet); return; }
+  S.nets = {}; S.volts = {};
+  refreshMapping(); rebuild(false);
 }
 
 // blank rows are kept so that rows[i] is sheet row origin.r + i (needed to write back)
@@ -784,12 +800,17 @@ const pendingCount = () => Object.keys(S.nets).length + Object.keys(S.volts).len
 function updateDirty() {
   const n = pendingCount();
   $('#fname').innerHTML = S.fileName ? esc(S.fileName) +
-    (n ? ` <span class="warn">· ${n} change${n > 1 ? 's' : ''} not exported</span>` : '') : '';
-  $('#export').classList.toggle('primary', n > 0);
+    (n ? ` <span class="warn">· ${n} change${n > 1 ? 's' : ''} not ${canSave() ? 'saved' : 'exported'}</span>` : '') : '';
+  $('#fname').title = S.file ? S.file.path : '';
+  $('#export').classList.toggle('primary', n > 0 && !canSave());
+  $('#save').classList.toggle('primary', n > 0 && canSave());
+  $('#save').disabled = !canSave() || !S.balls.length;
 }
+// Whether the file can be changed in place (desktop app; .xls and .ods can only be exported)
+const canSave = () => !!(S.file && S.source);
 function confirmDiscard() {
   commitNet();
-  return !pendingCount() || confirm(`${S.fileName} has ${pendingCount()} change(s) that were not exported. Discard them?`);
+  return !pendingCount() || confirm(`${S.fileName} has ${pendingCount()} change(s) that were not ${canSave() ? 'saved' : 'exported'}. Discard them?`);
 }
 window.addEventListener('beforeunload', e => { commitNet(); if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -825,9 +846,9 @@ function collectEdits() {
   }
   return { edits, netCol, voltCol };
 }
-// Puts them into S.wb (in memory).
-function applyEdits({ edits, netCol, voltCol }) {
-  const ws = S.wb.Sheets[S.sheet], U = XLSX.utils;
+// Puts them into a sheet in memory.
+function applyEdits(ws, { edits, netCol, voltCol }) {
+  const U = XLSX.utils;
   for (const { r, c, v } of edits) {
     const addr = U.encode_cell({ r, c }), z = ws[addr]?.z;
     if (v === '') delete ws[addr];
@@ -843,42 +864,61 @@ function sheetFormulas() {
   return out;
 }
 
-function serialize(name) {
-  const ext = extOf(name);
-  if (['csv', 'tsv', 'txt'].includes(ext)) {
-    return new Blob([XLSX.utils.sheet_to_csv(S.wb.Sheets[S.sheet], { FS: S.textSep })], { type: 'text/plain' });
+// The file with the current nets and voltages in it. Changes nothing yet, see finishExport().
+function buildFile() {
+  commitNet();
+  const cols = collectEdits(), src = S.source;
+  const built = { cols, nets: { ...S.nets }, volts: { ...S.volts }, wb: S.wb, sheet: S.sheet };
+  if (src?.bytes) {
+    const bytes = cols.edits.length ? XlsxPatch.patch(src.bytes, S.sheet, cols.edits, sheetFormulas()) : src.bytes;
+    return { ...built, bytes, source: { bytes } };
   }
-  const data = XLSX.write(S.wb, { bookType: BOOK_TYPES[ext] || 'xlsx', type: 'array', bookVBA: ext === 'xlsm' });
-  return new Blob([data], { type: 'application/octet-stream' });
+  if (src) {
+    const source = { ...src, text: CsvPatch.patch(src.text, src.sep, cols.edits) };
+    return { ...built, bytes: CsvPatch.encode(source), source };
+  }
+  return { ...built, bytes: rewriteFile(cols), source: null };
+}
+// Without formatting; for .xls and .ods
+function rewriteFile(cols) {
+  const wb = structuredClone(S.wb), ext = extOf(S.fileName);
+  applyEdits(wb.Sheets[S.sheet], cols);
+  return new Uint8Array(XLSX.write(wb, { bookType: BOOK_TYPES[ext] || 'xlsx', type: 'array', bookVBA: ext === 'xlsm' }));
+}
+// The file was written: its content becomes what is in memory, so nothing is pending any more.
+function finishExport({ cols, source, nets, volts, wb, sheet }) {
+  if (S.wb !== wb) return;                                   // another file was opened meanwhile
+  applyEdits(wb.Sheets[sheet], cols);
+  S.source = source;
+  if (S.sheet !== sheet) return;
+  commitNet();
+  // keep what was changed while the file was being written
+  const newer = (now, then) => Object.fromEntries(Object.entries(now).filter(([k, v]) => then[k] !== v));
+  S.nets = newer(S.nets, nets); S.volts = newer(S.volts, volts);
+  S.rows = sheetRows(S.sheet);
+  // (a column in which nothing was written, not even a header, doesn't exist)
+  const width = Math.max(0, ...S.rows.map(r => r.length)), col = c => c - S.origin.c < width ? c - S.origin.c : -1;
+  S.map = { ...S.map, net: col(cols.netCol), volt: col(cols.voltCol) };
+  refreshMapping(); rebuild(false);
 }
 
 function exportName() {
   const m = /^(.*?)(\.[^.]+)?$/.exec(S.fileName);
   return `${m[1] || 'ballout'}_export${m[2] || '.xlsx'}`;
 }
-function exportFile() {
+async function exportFile() {
   if (!S.wb || !S.balls.length) return;
-  commitNet();
   try {
-    // writes into the in-memory copy of the workbook only; the original file is untouched
-    const cols = collectEdits();
-    if (S.bytes) {
-      let bytes = null;
-      try { bytes = cols.edits.length ? XlsxPatch.patch(S.bytes, S.sheet, cols.edits, sheetFormulas()) : S.bytes; } catch (e) {
-        if (!confirm(`The formatting of this file can't be kept (${e.message}). Export without formatting?`)) return;
-      }
-      S.bytes = bytes;
+    let built;
+    try { built = buildFile(); } catch (e) {
+      if (!confirm(`The formatting of this file can't be kept (${e.message}). Export without formatting?`)) return;
+      const cols = collectEdits();
+      built = { cols, nets: { ...S.nets }, volts: { ...S.volts }, wb: S.wb, sheet: S.sheet, bytes: rewriteFile(cols), source: null };
     }
-    applyEdits(cols);
-    download(S.bytes ? new Blob([S.bytes], { type: 'application/octet-stream' }) : serialize(exportName()), exportName());
-    // the in-memory sheet now holds the edits: re-read it so nothing is pending
-    S.rows = sheetRows(S.sheet);
-    // (a column in which nothing was written, not even a header, doesn't exist)
-    const width = Math.max(0, ...S.rows.map(r => r.length)), col = c => c - S.origin.c < width ? c - S.origin.c : -1;
-    S.map.net = col(cols.netCol); S.map.volt = col(cols.voltCol);
-    S.nets = {}; S.volts = {};
-    refreshMapping(); rebuild(false);
-  } catch (e) { alert('Export failed: ' + e.message); }
+    if (Desktop) { await Desktop.saveCopy(built); return; }
+    download(new Blob([built.bytes], { type: 'application/octet-stream' }), exportName());
+    finishExport(built);
+  } catch (e) { alert('Export failed: ' + (e.message || e)); }
 }
 $('#export').onclick = exportFile;
 function download(blob, name) {
@@ -902,7 +942,7 @@ function remap(headerRow, map, fit) {
   const lostVolts = Object.keys(S.volts).filter(b => bankChanged || !S.bankIdx.has(b));
   const n = lostNets.length + lostVolts.length;
   if (n) {
-    if (confirm(`${n} change(s) not exported yet don't fit the new columns or header row. Discard them?`)) {
+    if (confirm(`${n} change(s) not saved yet don't fit the new columns or header row. Discard them?`)) {
       for (const r of lostNets) delete S.nets[r];
       for (const b of lostVolts) delete S.volts[b];
     } else Object.assign(S, prev);
@@ -1008,7 +1048,10 @@ window.addEventListener('resize', resize);
 function loadDemo(which = 'bga') {
   // demo_<which>.csv is inlined by 'make'; unbuilt, src/index.html fetches it (works over http only)
   const el = $('#demo-' + which);
-  const open = text => openWorkbook(XLSX.read(text, { type: 'string', raw: true }), `demo_${which}.csv`);
+  const open = text => {
+    const { wb, source } = parseText({ text, enc: 'utf-8', bom: false });
+    openWorkbook(wb, `demo_${which}.csv`, false, { source });
+  };
   if (el.textContent.trim()) { open(el.textContent.replace(/^\n/, '')); return; }
   fetch(el.dataset.src).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(open)
     .catch(() => showError('Demo data not embedded: run make and open dist/bga_viewer.html.'));

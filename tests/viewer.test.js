@@ -179,6 +179,37 @@ test('voltages that are already right keep their notation', async () => {
   assert.deepEqual((await exportText()).slice(1, 3), ['A1,0,0,1,1.80,N1', 'A2,1,0,1,1.8V,']);
 });
 
+test('CSV: only the edited fields change', async () => {
+  const src = 'sep=;\r\n"Pin";X (\xb5m);Y;Bank;Net;Note;Voltage\r\nA1; 0,50;0;"1";OLD;"a ""q""; b";1.80\r\n\r\n"A2";1,50;0;01;;"two\r\nlines";\r\nshort;9\r\n';
+  await open('a.csv', Buffer.from(src, 'latin1'));
+  await page.evaluate(() => { setNet(S.balls[0], 'N;1'); setNet(S.balls[1], 'N"2'); });
+  const want = src.replace('OLD', '"N;1"').replace('01;;', '01;"N""2";');
+  assert.equal((await exportFile()).toString('latin1'), want);
+  // a character the old encoding doesn't have: the file becomes UTF-8, with a byte order mark
+  await page.evaluate(() => setNet(S.balls[0], 'Ω'));
+  assert.equal((await exportFile()).toString('utf8'), '\uFEFF' + want.replace('"N;1"', 'Ω'));
+});
+
+test('CSV: UTF-16 and byte order marks are kept', async () => {
+  for (const [bom, enc] of [['\xff\xfe', 'utf16le'], ['\xef\xbb\xbf', 'utf8']]) {
+    const file = t => Buffer.concat([Buffer.from(bom, 'latin1'), Buffer.from(t, enc)]);
+    await open(enc + '.txt', file('Pin\tX\tY\tNet\tVoltage\nΩ1\t0\t0\t\t\nΩ2\t1\t0\t\t'));
+    await page.evaluate(() => setNet(S.balls[1], 'N€'));
+    assert.deepEqual(await exportFile(), file('Pin\tX\tY\tNet\tVoltage\nΩ1\t0\t0\t\t\nΩ2\t1\t0\tN€\t'));
+  }
+});
+
+test('XLS and ODS export', async () => {
+  for (const [ext, bookType] of [['xls', 'biff8'], ['ods', 'ods']]) {
+    const bytes = await page.evaluate(t => [...new Uint8Array(XLSX.write(XLSX.read('Pin,X,Y,Bank\nA1,0,0,1\nA2,1,0,1', { type: 'string' }), { type: 'array', bookType: t }))], bookType);
+    await open('a.' + ext, Buffer.from(bytes));
+    await page.evaluate(() => setNet(S.balls[1], 'N1'));
+    const out = await exportFile();
+    await open('b.' + ext, out);
+    assert.deepEqual(await page.evaluate(() => S.balls.map(netOf)), ['', 'N1'], ext);
+  }
+});
+
 test('nets stay on their row when the Pin column changes', async () => {
   await open('a.csv', CSV);
   await setNet(0, 'N1');
@@ -239,7 +270,8 @@ test('text files keep their separator', async () => {
   for (const [name, sep] of [['a.csv', ';'], ['b.csv', '\t'], ['c.tsv', '\t'], ['d.txt', '|'], ['e.txt', ';']]) {
     await open(name, rows.map(r => r.join(sep)).join('\r\n'));
     assert.deepEqual(await page.evaluate(() => S.balls.map(b => [b.x, b.y, b.alt.length])), [[0.5, 0.5, 3], [1.5, 0.5, 2]], name);
-    assert.equal((await exportText())[0], ['Pin', 'X', 'Y', 'Bank', 'Alt', 'Net', 'Voltage'].join(sep), name);
+    const want = rows.map((r, i) => [...r, ...(i ? ['', ''] : ['Net', 'Voltage'])].join(sep)).join('\r\n');
+    assert.equal((await exportFile()).toString(), want, name);
   }
   await open('f.csv', 'Pin,X,Y,Bank,Alt\nA1,0,0,1,"a;b;c"\nA2,1,0,1,d;e\n');
   assert.equal((await exportText())[0], 'Pin,X,Y,Bank,Alt,Net,Voltage');

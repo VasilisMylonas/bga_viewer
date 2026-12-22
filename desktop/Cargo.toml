@@ -1,0 +1,21 @@
+[package]
+name = "bga_viewer"
+version = "0.1.0"
+description = "BGA Ballout Viewer"
+edition = "2021"
+rust-version = "1.79"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+# custom-protocol: use the page built into the exe (plain `cargo build` would look for a dev server)
+tauri = { version = "2", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+rfd = "0.15"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

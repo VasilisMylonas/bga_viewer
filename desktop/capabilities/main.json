@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The page only gets events; files are reached through the commands in main.rs",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}
