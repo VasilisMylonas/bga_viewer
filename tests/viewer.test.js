@@ -442,6 +442,7 @@ test('a bank and a net are highlighted the same way', async () => {
 
 test('several banks and nets can be highlighted together', async () => {
   await open('a.csv', 'Pin,X,Y,Bank,Net\nA1,0,0,1,\nA2,1,0,2,\nA3,2,0,3,GND\nA4,3,0,4,VCC\n');
+  await page.selectOption('#colorMode', 'bank');
   const rows = () => page.evaluate(() => [...document.querySelectorAll('.bank.sel, .vrow.sel')].map(r => r.dataset.b ?? r.dataset.n));
   const bank = b => page.click(`.bank[data-b="${b}"] .nm`), net = n => page.click(`.vrow[data-n="${n}"] .v`);
   // what is drawn: a dimmed ball lets the background through
@@ -474,8 +475,19 @@ test('several banks and nets can be highlighted together', async () => {
   assert.deepEqual(await rows(), ['1', '2']);
 });
 
-test('the net list shows how many balls each net has', async () => {
+test('the net list names up to two balls, and counts more', async () => {
   await open('a.csv', CSV);
   await page.evaluate(() => { setNet(S.balls[0], 'N1'); setNet(S.balls.slice(1, 3), 'N2'); setNet(S.balls.slice(3), 'N3'); });
-  assert.deepEqual(await page.locator('.vrow .b').allTextContents(), ['1 ball', '2 balls', '3 balls']);
+  assert.deepEqual(await page.locator('.vrow .b').allTextContents(), ['A1', 'A2, B1', '3 balls']);
+});
+
+test('balls are colored by net unless bank is chosen', async () => {
+  await open('a.csv', CSV);
+  const colors = () => page.evaluate(() => S.balls.slice(0, 3).map(ballColor));
+  await page.evaluate(() => setNet(S.balls[0], 'N1'));
+  let [a, b, c] = await colors();
+  assert.ok(a !== b && b === c);                              // only A1 has a net
+  await page.selectOption('#colorMode', 'bank');
+  [a, b, c] = await colors();
+  assert.ok(a === b && b !== c);
 });

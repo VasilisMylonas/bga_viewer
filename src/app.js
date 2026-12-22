@@ -2,10 +2,6 @@
 const Desktop = window.__TAURI__ || null;     // set in the desktop app, see desktop.js
 const $ = s => document.querySelector(s);
 const PRESETS = ['0.9', '1.0', '1.1', '1.2', '1.35', '1.5', '1.8', '2.5', '3.3', '5.0'];
-const VOLT_COLORS = {
-  '0.9': '#a78bfa', '1': '#60a5fa', '1.1': '#38bdf8', '1.2': '#22d3ee', '1.35': '#2dd4bf',
-  '1.5': '#4ade80', '1.8': '#a3e635', '2.5': '#facc15', '3.3': '#fb923c', '5': '#f87171',
-};
 const UNSET = '#3a404c';
 const JEDEC = 'ABCDEFGHJKLMNPRTUVWY';   // JEDEC row letters (no I O Q S X Z)
 
@@ -19,7 +15,7 @@ const S = {
   nets: {}, volts: {}, fileVolts: {},           // nets: sheet row -> net; volts: bank -> voltage; fileVolts: from the file
   cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
-  colorMode: 'bank',
+  colorMode: 'net',
   hiBanks: new Set(), hiNets: new Set(),        // highlighted: balls in any of these banks or nets
   hover: null, found: [], findQ: '', findI: 0,
   sel: [], mode: 'select', box: null,           // sel: selected balls; mode: what dragging does; box: while dragging
@@ -73,7 +69,7 @@ function detectSep(text, fallback) {
 function openWorkbook(wb, name, confirmed = false, { source = null, file = null } = {}) {
   if (!confirmed && !confirmDiscard()) return;
   Object.assign(S, { wb, source, file, fileName: name });
-  $('#sourceBox').hidden = $('#fileBox').hidden = $('#viewBox').hidden = false;
+  $('#sourceBox').hidden = $('#fileBox').hidden = false;
   const sel = $('#sheet');
   sel.innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
   $('#sheetRow').style.display = wb.SheetNames.length > 1 ? '' : 'none';
@@ -387,18 +383,11 @@ function normV(v) {
   const n = Number(s.replace(',', '.'));
   return isFinite(n) ? String(n) : s;
 }
-function voltColor(v) {
-  if (!v) return UNSET;
-  if (VOLT_COLORS[v]) return VOLT_COLORS[v];
-  let h = 0; for (const ch of v) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return hsl2hex(h % 360, 55, 62);
-}
 function hashColor(str) {
   let h = 0; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return hsl2hex(h % 360, 55, 62);
 }
 function ballColor(b) {
-  if (S.colorMode === 'volt') return voltColor(voltOf(b.bank));
   if (S.colorMode === 'net') { const n = netOf(b); return n ? hashColor(n) : UNSET; }
   const bi = S.bankIdx.get(b.bank);
   return bi ? bi.color : UNSET;
@@ -767,23 +756,23 @@ function renderSide() {
     S.banks.forEach((b, i) => {
       const row = el.children[i], bi = S.bankIdx.get(b), v = voltOf(b), input = row.querySelector('input');
       row.classList.toggle('sel', S.hiBanks.has(b));
-      row.querySelector('.sw').style.background = S.colorMode === 'volt' ? voltColor(v) : bi.color;
+      row.querySelector('.sw').style.background = bi.color;
       row.querySelector('.ct').textContent = bi.count;
       if (input !== document.activeElement) input.value = v;   // don't overwrite what is being typed
     });
   }
   const byN = new Map();
-  for (const b of S.balls) { const n = netOf(b); if (n) byN.set(n, (byN.get(n) || 0) + 1); }
+  for (const b of S.balls) { const n = netOf(b); if (n) { if (!byN.has(n)) byN.set(n, []); byN.get(n).push(b.pin || '#' + b.rowNo); } }
   const ns = [...byN.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const assigned = [...byN.values()].reduce((t, c) => t + c, 0);
+  const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
   $('#netCount').textContent = S.balls.length ? `${assigned} of ${S.balls.length} balls` : '';
   for (const n of S.hiNets) if (!byN.has(n)) S.hiNets.delete(n);     // no ball has it any more
   $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size;
   $('#netlist').innerHTML = ns.map(n => {
-    const count = byN.get(n);
+    const pins = byN.get(n);
     return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
       <span class="v" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
-      <span class="b">${count} ball${count > 1 ? 's' : ''}</span></div>`;
+      <span class="b">${pins.length > 2 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
 // A click highlights only this one (or nothing, if it already was the only one); Ctrl+click adds or removes it.

@@ -26,7 +26,7 @@
     </div>
   </section>
 
-  <section id="sourceBox" hidden>
+  <section id="sourceBox" class="last" hidden>
     <h2>Columns</h2>
     <label class="row" id="sheetRow">Sheet <select id="sheet"></select></label>
     <label class="row">Header row <input type="number" id="headerRow" min="0" title="0 = no header row"></label>
@@ -38,13 +38,6 @@
     <label class="row" title="Comma-separated list of alternate names">Alt names <select id="mapAlt"></select></label>
     <label class="row" title="Per-ball net. If there is no such column, one is added when you set a net.">Net <select id="mapNet"></select></label>
     <label class="row" title="Per-bank voltage, repeated on every ball. If there is no such column, one is added when you set a voltage.">Voltage <select id="mapVolt"></select></label>
-    <div id="srcMsg" class="hint"></div>
-  </section>
-
-  <section id="viewBox" class="last" hidden>
-    <h2>View</h2>
-    <label class="row">Color by <select id="colorMode">
-      <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
     <label class="row" title="How the X/Y numbers in the file were drawn">File drawn <select id="srcConv">
       <option value="top-up">From top, Y up</option>
       <option value="top-down">From top, Y down</option>
@@ -52,6 +45,7 @@
       <option value="bottom-down">From bottom, Y down</option>
     </select></label>
     <div class="hint">Check that corner A1 ◤ matches the datasheet.</div>
+    <div id="srcMsg" class="hint"></div>
   </section>
 </aside>
 
@@ -60,8 +54,9 @@
     <div class="seg"><button id="mSelect" title="Click or drag a box to select balls (Ctrl+click adds or removes one)">Select</button><button id="mMove" title="Drag to move the view">Move</button></div>
     <div class="grp"><button id="undo">Undo</button><button id="redo">Redo</button></div>
     <div class="grp"><button id="zoomOut" title="Zoom out (mouse wheel)">−</button><button id="zoomIn" title="Zoom in (mouse wheel)">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
-    <div class="grp"><button id="rotL" title="Rotate left (Shift+R)">⟲ Rotate</button><button id="rotR" title="Rotate right (R)">⟳ Rotate</button></div>
+    <div class="grp"><button id="rotL" title="Rotate left (Shift+R)">⟲</button><button id="rotR" title="Rotate right (R)">⟳</button></div>
     <div class="seg"><button id="vTop" title="View from the top (B)">Top</button><button id="vBottom" title="View from the bottom (B)">Bottom</button></div>
+    <select id="colorMode" title="What the color of the balls shows"><option value="net">Color by net</option><option value="bank">Color by bank</option></select>
     <div class="grp" id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin, name or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
   </div>
   <div id="stage">
