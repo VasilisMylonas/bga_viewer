@@ -77,7 +77,6 @@
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
-  #toolbar .lbl { align-self: center; color: var(--muted); }
   #findBox { position: relative; margin-left: auto; }
   #findBox input { width: 100px; }
   #findMsg { position: absolute; z-index: 5; right: 0; top: calc(100% + 14px); padding: 3px 8px; font-size: 12px; white-space: nowrap;
