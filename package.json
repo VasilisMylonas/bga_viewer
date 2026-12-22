@@ -1,0 +1,7 @@
+{
+  "name": "bga-viewer-tests",
+  "private": true,
+  "description": "Only needed to run the tests; the viewer itself has no build or runtime dependencies on npm.",
+  "scripts": { "test": "node --test tests/*.test.js" },
+  "devDependencies": { "playwright": "1.63.0" }
+}

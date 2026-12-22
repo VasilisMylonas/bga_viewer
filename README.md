@@ -6,6 +6,7 @@ View a BGA ballout from a CSV or Excel file, set the voltage of each bank and th
 
 ```
 make          # -> dist/bga_viewer.html
+make test     # build and run the browser tests
 make clean
 ```
 
@@ -13,6 +14,9 @@ A prebuilt copy is committed as `dist/bga_viewer.html`: just download and open i
 
 The output is one fully self-contained HTML file (styles, script, the SheetJS library and the
 demo data are all inside it). It makes no network requests: copy it anywhere and open it in a browser.
+
+The tests need Node 22+ and Playwright, once: `npm install && npx playwright install chromium`.
+The viewer itself needs neither.
 
 ## Layout
 
@@ -24,6 +28,7 @@ src/
   demo_*.csv               demo packages (BGA, VBGA, irregular, staggered, rectangular,
                            two-die SiP, WLCSP, large, messy data); listed in DEMOS in app.js
   vendor/xlsx.full.min.js  SheetJS (Apache-2.0, see vendor/xlsx.LICENSE)
+tests/                     browser tests of the built file (open, edit, export)
 Makefile                   inlines every linked file into dist/bga_viewer.html
 ```
 
@@ -41,9 +46,10 @@ reading the demo CSVs from a local page); use the built file for that.
 - Each ball has a **voltage**, which comes from its bank, and its own **net**.
   - Set bank voltages in the Banks panel on the right.
   - Click a ball to see its name, alt names and voltage, and to set its net.
+    A typed net is saved when you leave the ball; Esc discards it.
 - **Stateless:** nothing is stored in the browser. The file is the only state:
   - Opening reads nets from the Net column and bank voltages from the Voltage column (if present).
-  - **Export** downloads a copy (`<name>_export.<ext>`, same format) with Net and Voltage filled in,
+  - **Export** downloads a copy (`<name>_export.<ext>`, same format and separator) with Net and Voltage filled in,
     adding those columns if missing. All sheets, rows, columns and formulas are kept; cell formatting,
     charts and images are not (SheetJS limitation). The original file is never changed.
   - Changes not yet exported are counted next to the file name; closing the page or opening

@@ -4395,7 +4395,7 @@ const S = {
   map: { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 }, yDown: false,
   balls: [], banks: [], bankIdx: new Map(), selNet: null,
   // The file is the only state: nothing is stored in the browser. Edits live in nets/volts until Export.
-  nets: {}, volts: {}, fileVolts: {},           // nets: ball key -> net; volts: bank -> voltage; fileVolts: from the file
+  nets: {}, volts: {}, fileVolts: {},           // nets: sheet row -> net; volts: bank -> voltage; fileVolts: from the file
   cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
   colorMode: 'bank',
@@ -4410,15 +4410,38 @@ async function loadFile(file) {
     let wb;
     if (isTextName(file.name)) {
       const text = await file.text();
-      const first = text.split(/\r?\n/, 1)[0];
-      S.textSep = /\.tsv$/i.test(file.name) || (first.includes('\t') && !first.includes(',')) ? '\t' : ',';
-      wb = XLSX.read(text, { type: 'string', raw: true });
+      S.textSep = detectSep(text, /\.tsv$/i.test(file.name) ? '\t' : ',');
+      wb = XLSX.read(text, { type: 'string', raw: true, FS: S.textSep });
     } else {
       // cellNF/cellStyles keep number formats and column widths; bookVBA keeps macros in .xlsm
       wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
     }
     openWorkbook(wb, file.name, true);
   } catch (e) { alert('Could not read file: ' + e.message); }
+}
+
+// The separator that splits the first lines most consistently (quoted text is ignored). On a tie the comma
+// loses: with another separator present in every line, the commas are decimal commas.
+function detectSep(text, fallback) {
+  const forced = /^\uFEFF?sep=(.)\r?\n/i.exec(text);
+  if (forced) return forced[1];
+  const seps = ['\t', ';', '|', ','], lines = [];
+  let quoted = false, cur = {};
+  for (const ch of text) {
+    if (ch === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if (ch === '\n') { lines.push(cur); cur = {}; if (lines.length >= 20) break; }
+    else if (seps.includes(ch)) cur[ch] = (cur[ch] || 0) + 1;
+  }
+  if (lines.length < 20) lines.push(cur);
+  let best = fallback, bestScore = 0;
+  for (const sep of seps) {
+    const tally = new Map();
+    for (const l of lines) if (l[sep]) tally.set(l[sep], (tally.get(l[sep]) || 0) + 1);
+    const score = Math.max(0, ...tally.values());            // lines that agree on the number of columns
+    if (score > bestScore) { bestScore = score; best = sep; }
+  }
+  return best;
 }
 
 function openWorkbook(wb, name, confirmed = false) {
@@ -4521,10 +4544,16 @@ function num(v) {
   if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
   return Number(s);
 }
-function letterIndex(s) {
+const isJedec = s => [...s].every(ch => JEDEC.includes(ch));
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+// All labels of one axis must use the same alphabet, or two rows could get the same index (I and J).
+function axisAlphabet(values) {
+  return values.map(v => cellStr(v).toUpperCase()).every(s => !/^[A-Z]{1,2}$/.test(s) || isJedec(s)) ? JEDEC : ALPHABET;
+}
+function letterIndex(s, alpha) {
   s = String(s).trim().toUpperCase();
   if (!/^[A-Z]+$/.test(s)) return NaN;
-  const alpha = [...s].every(ch => JEDEC.includes(ch)) ? JEDEC : 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  if (!alpha || !isJedec(s)) alpha = isJedec(s) ? JEDEC : ALPHABET;
   let n = 0;
   for (const ch of s) n = n * alpha.length + alpha.indexOf(ch) + 1;
   return n;
@@ -4543,12 +4572,13 @@ function rebuild(fit) {
     // An axis that isn't numeric (e.g. row letters) is converted to an index.
     const xNum = data.every(r => cellStr(r[map.x]) === '' || isFinite(num(r[map.x])));
     const yNum = data.every(r => cellStr(r[map.y]) === '' || isFinite(num(r[map.y])));
-    const conv = (v, isNum) => isNum ? num(v) : (isFinite(num(v)) ? num(v) : letterIndex(v));
+    const xAlpha = axisAlphabet(data.map(r => r[map.x])), yAlpha = axisAlphabet(data.map(r => r[map.y]));
+    const conv = (v, isNum, alpha) => isNum || isFinite(num(v)) ? num(v) : letterIndex(v, alpha);
     let skipped = 0;
     data.forEach((r, i) => {
       const xv = r[map.x], yv = r[map.y];
       if (cellStr(xv) === '' && cellStr(yv) === '') return;
-      let x = conv(xv, xNum), y = conv(yv, yNum);
+      let x = conv(xv, xNum, xAlpha), y = conv(yv, yNum, yAlpha);
       if (!isFinite(x) || !isFinite(y)) { skipped++; return; }
       if (!yNum) y = -y;        // row letters run top → bottom
       if (S.yDown) y = -y;
@@ -4560,7 +4590,7 @@ function rebuild(fit) {
       const fileVolt = map.volt >= 0 ? normV(r[map.volt]) : '';
       const rowNo = S.headerRow + i + 1;
       const sheetRow = S.origin.r + S.headerRow + i;
-      S.balls.push({ x, y, pin, bank, name, alt, fileNet, fileVolt, row: r, rowNo, sheetRow, key: pin || '#' + (sheetRow + 1) });
+      S.balls.push({ x, y, pin, bank, name, alt, fileNet, fileVolt, row: r, rowNo, sheetRow });
     });
     $('#stSkip').textContent = skipped ? `${skipped} rows skipped (bad X/Y)` : '';
     if (!S.balls.length) msg = 'No rows with valid X/Y in these columns.';
@@ -4597,12 +4627,12 @@ function rebuild(fit) {
 
 function geometry() {
   const B = S.balls;
+  S.dups = [];
   if (!B.length) { S.bbox = null; return; }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const b of B) { x0 = Math.min(x0, b.x); x1 = Math.max(x1, b.x); y0 = Math.min(y0, b.y); y1 = Math.max(y1, b.y); }
   S.cx = (x0 + x1) / 2; S.cy = (y0 + y1) / 2;
 
-  S.dups = [];
   // Each ball's nearest-neighbour distance (sweep over x-sorted balls). A ball is drawn at 0.4x its own
   // distance, so variable-pitch packages never overlap; S.pitch is the median, used for margins and labels.
   const idx = B.map((_, i) => i).sort((a, b) => B[a].x - B[b].x);
@@ -4962,12 +4992,14 @@ function hideTip() { $('#tip').style.display = 'none'; }
 /* ---------------- ball popover: name, alt, voltage (read-only), net ---------------- */
 $('#voltPresets').innerHTML = PRESETS.map(v => `<option value="${v}">`).join('');
 function openPop(b, focus = true) {
+  commitNet();
   hideTip();
   S.popBall = b;
   S.selBank = b.bank !== '' ? b.bank : null;
   $('#popPin').textContent = b.pin || '(no pin)';
   $('#popBank').textContent = b.bank !== '' ? 'Bank ' + b.bank : 'No bank';
   renderPopInfo();
+  $('#popNet').value = netOf(b);
   renderPopNet();
   $('#pop').style.display = 'block';
   placePop();
@@ -4987,14 +5019,20 @@ function renderPopInfo() {
     `<tr><td>Voltage</td><td>${volt}</td></tr>`;
 }
 /* ---------------- nets ---------------- */
-function netOf(b) { return Object.prototype.hasOwnProperty.call(S.nets, b.key) ? S.nets[b.key] : b.fileNet; }
+function netOf(b) { return Object.prototype.hasOwnProperty.call(S.nets, b.sheetRow) ? S.nets[b.sheetRow] : b.fileNet; }
 function netUsers(net) { return net ? S.balls.filter(b => netOf(b) === net) : []; }
 function setNet(b, net) {
   net = String(net ?? '').trim();
-  if (net === b.fileNet) delete S.nets[b.key]; else S.nets[b.key] = net;
+  if (net === b.fileNet) delete S.nets[b.sheetRow]; else S.nets[b.sheetRow] = net;
   updateDirty(); renderSide(); draw();
   if (S.popBall === b) renderPopNet();
 }
+// Saves what is typed in the popover. Called whenever the popover is left, so only Escape discards it.
+function commitNet() {
+  const b = S.popBall, v = $('#popNet').value.trim();
+  if (b && v !== netOf(b)) setNet(b, v);
+}
+function cancelPop() { if (S.popBall) $('#popNet').value = netOf(S.popBall); hidePop(); }
 function renderPopNet() {
   const b = S.popBall; if (!b) return;
   const cur = netOf(b);
@@ -5008,7 +5046,7 @@ function renderPopNet() {
 }
 $('#popNet').addEventListener('keydown', e => {
   if (e.key === 'Enter') { setNet(S.popBall, e.target.value); e.target.blur(); }
-  if (e.key === 'Escape') { hidePop(); S.selBank = null; renderSide(); draw(); }
+  if (e.key === 'Escape') { cancelPop(); S.selBank = null; renderSide(); draw(); }
   e.stopPropagation();
 });
 $('#popNetApply').onclick = () => setNet(S.popBall, $('#popNet').value);
@@ -5022,7 +5060,7 @@ function placePop() {
   x = Math.max(8, Math.min(W - pw - 8, x)); y = Math.max(8, Math.min(H - ph - 8, y));
   p.style.left = x + 'px'; p.style.top = y + 'px';
 }
-function hidePop() { $('#pop').style.display = 'none'; S.popBall = null; }
+function hidePop() { commitNet(); $('#pop').style.display = 'none'; S.popBall = null; }
 $('#popClose').onclick = () => { hidePop(); S.selBank = null; renderSide(); draw(); };
 
 function setVolt(bank, v) {
@@ -5038,14 +5076,21 @@ function renderSide() {
   if (!S.banks.length) {
     el.innerHTML = `<div class="hint">${S.balls.length ? 'No banks found.' : 'No data loaded.'}</div>`;
   } else {
-    el.innerHTML = S.banks.map(b => {
-      const bi = S.bankIdx.get(b), v = voltOf(b);
-      const col = S.colorMode === 'volt' ? voltColor(v) : bi.color;
-      return `<div class="bank${S.selBank === b ? ' sel' : ''}" data-b="${esc(b)}">
-        <span class="sw" style="background:${col}"></span><span class="nm" title="${esc(b)}">${esc(b)}</span>
-        <span class="ct">${bi.count}</span>
-        <input type="text" value="${esc(v)}" placeholder="— V" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`;
-    }).join('');
+    // Rows are only recreated when the banks change; otherwise they are updated in place, to keep the focus.
+    const same = el.children.length === S.banks.length && S.banks.every((b, i) => el.children[i].dataset.b === b);
+    if (!same) {
+      el.innerHTML = S.banks.map(b => `<div class="bank" data-b="${esc(b)}">
+        <span class="sw"></span><span class="nm" title="${esc(b)}">${esc(b)}</span>
+        <span class="ct"></span>
+        <input type="text" placeholder="— V" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`).join('');
+    }
+    S.banks.forEach((b, i) => {
+      const row = el.children[i], bi = S.bankIdx.get(b), v = voltOf(b), input = row.querySelector('input');
+      row.classList.toggle('sel', S.selBank === b);
+      row.querySelector('.sw').style.background = S.colorMode === 'volt' ? voltColor(v) : bi.color;
+      row.querySelector('.ct').textContent = bi.count;
+      if (input !== document.activeElement) input.value = v;   // don't overwrite what is being typed
+    });
   }
   const byN = new Map();
   for (const b of S.balls) { const n = netOf(b); if (n) { if (!byN.has(n)) byN.set(n, []); byN.get(n).push(b.pin || '#' + b.rowNo); } }
@@ -5071,7 +5116,11 @@ $('#banks').addEventListener('click', e => {
   S.selBank = S.selBank === b ? null : b;
   hidePop(); renderSide(); draw();
 });
-$('#banks').addEventListener('change', e => { if (e.target.dataset.b != null) setVolt(e.target.dataset.b, e.target.value); });
+$('#banks').addEventListener('change', e => {
+  const b = e.target.dataset.b; if (b == null) return;
+  setVolt(b, e.target.value);
+  e.target.value = voltOf(b);
+});
 $('#banks').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
   e.stopPropagation();
@@ -5105,7 +5154,6 @@ function readFileVolts() {
     S.fileVolts[bank] = [...t].sort((x, y) => y[1] - x[1])[0][0];
     if (t.size > 1) mixed.push(bank);
   }
-  for (const k of Object.keys(S.volts)) if (S.volts[k] === (S.fileVolts[k] || '')) delete S.volts[k];
   return mixed;
 }
 
@@ -5118,9 +5166,10 @@ function updateDirty() {
   $('#export').classList.toggle('primary', n > 0);
 }
 function confirmDiscard() {
+  commitNet();
   return !pendingCount() || confirm(`${S.fileName} has ${pendingCount()} change(s) that were not exported. Discard them?`);
 }
-window.addEventListener('beforeunload', e => { if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { commitNet(); if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------------- export: a copy of the file with Net and Voltage filled in ---------------- */
 const BOOK_TYPES = { xlsx: 'xlsx', xlsm: 'xlsm', xlsb: 'xlsb', xls: 'biff8', ods: 'ods' };
@@ -5159,8 +5208,7 @@ function writeIntoSheet() {
 function serialize(name) {
   const ext = extOf(name);
   if (['csv', 'tsv', 'txt'].includes(ext)) {
-    const sep = ext === 'csv' ? ',' : ext === 'tsv' ? '\t' : S.textSep;
-    return new Blob([XLSX.utils.sheet_to_csv(S.wb.Sheets[S.sheet], { FS: sep })], { type: 'text/plain' });
+    return new Blob([XLSX.utils.sheet_to_csv(S.wb.Sheets[S.sheet], { FS: S.textSep })], { type: 'text/plain' });
   }
   const data = XLSX.write(S.wb, { bookType: BOOK_TYPES[ext] || 'xlsx', type: 'array', bookVBA: ext === 'xlsm' });
   return new Blob([data], { type: 'application/octet-stream' });
@@ -5172,6 +5220,7 @@ function exportName() {
 }
 function exportFile() {
   if (!S.wb || !S.balls.length) return;
+  commitNet();
   try {
     // writes into the in-memory copy of the workbook only; the original file is untouched
     const cols = writeIntoSheet();
@@ -5192,12 +5241,33 @@ function download(blob, name) {
 /* ---------------- controls ---------------- */
 $('#file').onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ''; };
 $('#sheet').onchange = e => { if (confirmDiscard()) selectSheet(e.target.value); else e.target.value = S.sheet; };
+// Changes the header row or a column. Nets follow their sheet row and voltages their bank; if a change
+// leaves some without a place to go, ask first and undo the change on "Cancel".
+function remap(headerRow, map, fit) {
+  commitNet();
+  const prev = { headerRow: S.headerRow, map: S.map };
+  const bankChanged = map.bank !== S.map.bank;
+  S.headerRow = headerRow; S.map = map;
+  rebuild(fit);
+  const rows = new Set(S.balls.map(b => String(b.sheetRow)));
+  const lostNets = Object.keys(S.nets).filter(r => !rows.has(r));
+  const lostVolts = Object.keys(S.volts).filter(b => bankChanged || !S.bankIdx.has(b));
+  const n = lostNets.length + lostVolts.length;
+  if (n) {
+    if (confirm(`${n} change(s) not exported yet don't fit the new columns or header row. Discard them?`)) {
+      for (const r of lostNets) delete S.nets[r];
+      for (const b of lostVolts) delete S.volts[b];
+    } else Object.assign(S, prev);
+    rebuild(fit);
+  }
+  refreshMapping();
+}
 $('#headerRow').onchange = e => {
-  S.headerRow = Math.max(0, Math.min(S.rows.length, parseInt(e.target.value) || 0));
-  refreshMapping(); rebuild(true);
+  // shown as the sheet row number, see refreshMapping()
+  remap(Math.max(0, Math.min(S.rows.length, (parseInt(e.target.value) || 0) - S.origin.r)), S.map, true);
 };
 for (const [k, id] of MAP_IDS) {
-  $(id).onchange = e => { S.map[k] = +e.target.value; rebuild(k === 'x' || k === 'y'); };
+  $(id).onchange = e => remap(S.headerRow, { ...S.map, [k]: +e.target.value }, k === 'x' || k === 'y');
 }
 $('#srcConv').onchange = e => {
   const [side, ydir] = e.target.value.split('-');
@@ -5271,7 +5341,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'b') { S.dispSide = S.dispSide === 'top' ? 'bottom' : 'top'; viewChanged(); }
   else if (k === 'f') fitView();
   else if (e.key === '/') { e.preventDefault(); $('#find').focus(); $('#find').select(); }
-  else if (e.key === 'Escape') { hidePop(); S.selBank = null; S.selNet = null; $('#find').value = ''; clearFind(); renderSide(); }
+  else if (e.key === 'Escape') { cancelPop(); S.selBank = null; S.selNet = null; $('#find').value = ''; clearFind(); renderSide(); }
 });
 
 // drag & drop anywhere

@@ -1,6 +1,7 @@
 # Build a single, fully self-contained HTML file from src/.
 #
 #   make         -> dist/bga_viewer.html
+#   make test    -> build, then run the browser tests (needs Node and Playwright, see README)
 #   make clean
 #
 # src/index.html links its parts normally (so it can also be opened while editing).
@@ -38,7 +39,7 @@ function attr(s, name) {
 endef
 export INLINE_AWK
 
-.PHONY: all clean
+.PHONY: all test clean
 all: $(OUT)
 
 $(OUT): $(SOURCES) Makefile
@@ -52,6 +53,9 @@ $(OUT): $(SOURCES) Makefile
 		echo "error: tag above was not inlined" >&2; rm -f $@.tmp; exit 1; fi
 	@mv $@.tmp $@
 	@echo "built $@ ($$(du -k $@ | cut -f1) KiB)"
+
+test: $(OUT)
+	node --test tests/*.test.js
 
 clean:
 	rm -rf dist
