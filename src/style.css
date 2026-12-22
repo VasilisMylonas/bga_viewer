@@ -84,7 +84,7 @@
   #findMsg:empty { display: none; }
   #netlist .vrow { cursor: pointer; border-radius: 3px; }
   #netlist .vrow:hover { background: var(--panel2); }
-  #netlist .vrow.sel { background: #3a1f2b; }
+  #netlist .vrow.sel { background: #1f2d40; outline: 1px solid #2c6bb3; }
 
   #notice { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 20; padding: 6px 12px;
     background: var(--panel2); border: 1px solid #6b5020; border-radius: 6px; }

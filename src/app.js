@@ -506,7 +506,7 @@ function draw() {
     const col = ballColor(b);
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fillStyle = col; ctx.fill();
-    if (S.selBank !== null && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
+    if ((S.selBank !== null || S.selNet !== null) && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
     const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
     if (t) {
       ctx.fillStyle = textOn(col);

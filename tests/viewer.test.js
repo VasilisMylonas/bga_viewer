@@ -418,3 +418,22 @@ test('buttons show their shortcut in the tooltip', async () => {
   const keys = { undo: 'Ctrl+Z', redo: 'Ctrl+Y', fit: 'F', rotL: 'Shift+R', rotR: 'R', vTop: 'B', vBottom: 'B', find: '/', findBtn: 'Enter', selNone: 'Esc', netApply: 'Enter' };
   for (const [id, k] of Object.entries(keys)) assert.ok((await page.getAttribute('#' + id, 'title')).endsWith(`(${k})`), id);
 });
+
+test('a bank and a net are highlighted the same way', async () => {
+  await open('a.csv', CSV);
+  await page.evaluate(() => setNet(S.balls.slice(0, 2), 'N1'));   // the same balls as bank 1
+  const look = async sel => {
+    await page.click(sel); await page.mouse.move(700, 60);
+    return page.evaluate(sel => {
+      const { backgroundColor, outline } = getComputedStyle(document.querySelector(sel).closest('.bank, .vrow'));
+      return [balls(), backgroundColor, outline];
+    }, sel);
+  };
+  // without the last pixel row: only partly covered, it blends a little on every redraw
+  await page.evaluate(() => { window.balls = () => ctx.getImageData(0, 0, cv.width, cv.height - 1).data.join(); });
+  const plain = await page.evaluate(() => balls());
+  const bank = await look('.bank[data-b="1"] .nm'), net = await look('.vrow[data-n="N1"] .v');
+  assert.ok(bank[0] !== plain);
+  assert.ok(bank[0] === net[0], 'balls look different');
+  assert.deepEqual(bank.slice(1), net.slice(1));
+});

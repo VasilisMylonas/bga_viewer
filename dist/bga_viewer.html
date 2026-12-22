@@ -91,7 +91,7 @@
   #findMsg:empty { display: none; }
   #netlist .vrow { cursor: pointer; border-radius: 3px; }
   #netlist .vrow:hover { background: var(--panel2); }
-  #netlist .vrow.sel { background: #3a1f2b; }
+  #netlist .vrow.sel { background: #1f2d40; outline: 1px solid #2c6bb3; }
 
   #notice { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 20; padding: 6px 12px;
     background: var(--panel2); border: 1px solid #6b5020; border-radius: 6px; }
@@ -5184,7 +5184,7 @@ function draw() {
     const col = ballColor(b);
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fillStyle = col; ctx.fill();
-    if (S.selBank !== null && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
+    if ((S.selBank !== null || S.selNet !== null) && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
     const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
     if (t) {
       ctx.fillStyle = textOn(col);
