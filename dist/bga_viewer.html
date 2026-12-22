@@ -6,6 +6,7 @@
 <title>BGA Ballout Viewer</title>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #0f1115; --panel: #161a21; --panel2: #1c2129; --line: #2a303b;
     --text: #d8dde6; --muted: #8a93a3; --accent: #4fa3ff; --warn: #f5b041;
     --mono: ui-monospace, "JetBrains Mono", "SF Mono", Consolas, monospace;
@@ -95,6 +96,9 @@
 
   #notice { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 20; padding: 6px 12px;
     background: var(--panel2); border: 1px solid #6b5020; border-radius: 6px; }
+  #save { width: 100%; margin-top: 6px; }
+  select { appearance: none; -webkit-appearance: none; padding-right: 20px;
+    background: var(--panel2) linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 10px center / 5px 5px no-repeat; }
   button:disabled { opacity: .5; cursor: default; }
 
   #compass { width: 90px; height: 90px; position: absolute; left: 12px; bottom: 12px; pointer-events: none; }
@@ -132,6 +136,7 @@
     Open CSV / Excel…<br><span class="hint">or drop a file anywhere</span>
   </label>
   <div class="fname" id="fname"></div>
+  <button id="save" title="Save the nets and voltages into the file (Ctrl+S)" hidden disabled>Save</button>
   <label class="row demos">Demo <select id="demoSel"><option value="">Load a demo…</option></select></label>
 
   <div id="sourceBox" hidden>
@@ -177,7 +182,6 @@
 
   <h2>File</h2>
   <div class="btns">
-    <button id="save" title="Save the nets and voltages into the file (Ctrl+S)" hidden disabled>Save</button>
     <button id="export" title="Download a copy of the file with the Net and Voltage columns filled in">Export</button>
   </div>
   <div class="hint" id="fileHint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
