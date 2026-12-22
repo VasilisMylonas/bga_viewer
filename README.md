@@ -71,6 +71,8 @@ same way and list them in `SOURCES` in the Makefile.
   - Set bank voltages in the Banks list on the right. A bank has one voltage: if the file has different ones,
     a warning is shown and saving writes the most common one to all its balls.
   - Click a bank or net in the lists to highlight its balls, Ctrl+click to highlight several; *Show all* ends it.
+  - The eye next to a net hides its balls (e.g. GND): only faint circles remain, which can't be clicked or box-selected.
+    This only changes the view, not the file.
   - Undo and redo.
 - **Stateless** (in the browser): nothing is stored in the browser. The file is the only state:
   - Opening reads nets from the Net column and bank voltages from the Voltage column (if present).

@@ -491,3 +491,45 @@ test('balls are colored by net unless bank is chosen', async () => {
   [a, b, c] = await colors();
   assert.ok(a === b && b !== c);
 });
+
+test('nets can be hidden and shown again', async () => {
+  await open('a.csv', CSV);
+  await page.evaluate(() => { setNet(S.balls.slice(0, 2), 'GND'); setNet(S.balls[2], 'CLK'); });
+  const eye = n => page.click(`.vrow[data-n="${n}"] .eye`);
+  const hidden = () => page.evaluate(() => S.balls.filter(isHidden).map(b => b.pin));
+  const filled = i => page.evaluate(i => {
+    const b = S.balls[i], [x, y] = toScreen(b.x, b.y), d = ctx.getImageData((x - b.r * S.scale * .7) * DPR, y * DPR, 1, 1).data;
+    return Math.max(d[0], d[1], d[2]) > 50;
+  }, i);
+  const before = (await exportFile()).toString();
+  assert.equal(await filled(0), true);
+  await eye('GND');
+  assert.deepEqual([await hidden(), await filled(0), await filled(2)], [['A1', 'A2'], false, true]);
+  assert.equal((await exportFile()).toString(), before);      // only the view changes
+  await box(0, 3);                                            // not picked by a box
+  assert.deepEqual(await selected(), ['B1', 'B2']);
+  await page.keyboard.press('Escape');                        // Esc ends a selection, not the hiding
+  assert.deepEqual(await hidden(), ['A1', 'A2']);
+  await eye('GND');
+  assert.deepEqual([await hidden(), await filled(0)], [[], true]);
+  await clickBall(0); await eye('GND');                       // hiding a selected net deselects it
+  assert.deepEqual([await selected(), await hidden()], [[], ['A1', 'A2']]);
+  await page.fill('#find', 'A2'); await page.press('#find', 'Enter');     // finding it shows it
+  assert.deepEqual([await selected(), await hidden()], [['A2'], []]);
+  await eye('GND'); await eye('CLK'); await page.click('#netsAll');
+  assert.deepEqual(await hidden(), []);
+  await eye('GND'); await page.click('.vrow[data-n="GND"] .v');           // so does highlighting it
+  assert.deepEqual(await hidden(), []);
+});
+
+test('the A1 corner marker is easy to see on a large package', async () => {
+  const L = [...'ABCDEFGHJKLMNPRTUVWY', ...[...'ABCDEFGHJKLMNP'].map(c => 'A' + c)];
+  await open('big.csv', 'X,Y,Pin\n' + L.flatMap((l, r) => L.map((_, c) => `${c},${-r},${l}${c + 1}`)).filter(t => !/,A1$/.test(t)).join('\n'));
+  const bright = await page.evaluate(() => {
+    const [x, y] = toScreen(S.bbox.x0, S.bbox.y1);            // along the top edge, from the corner
+    let n = 0;
+    while (ctx.getImageData((x + 2 + n) * DPR, (y + 2) * DPR, 1, 1).data[0] > 150) n++;
+    return n;
+  });
+  assert.ok(bright >= 20, `${bright} px`);
+});

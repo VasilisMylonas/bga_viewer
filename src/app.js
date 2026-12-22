@@ -17,6 +17,7 @@ const S = {
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
   colorMode: 'net',
   hiBanks: new Set(), hiNets: new Set(),        // highlighted: balls in any of these banks or nets
+  hidden: new Set(),                           // nets whose balls are drawn as empty circles and can't be picked
   hover: null, found: [], findQ: '', findI: 0,
   sel: [], mode: 'select', box: null,           // sel: selected balls; mode: what dragging does; box: while dragging
 };
@@ -258,7 +259,7 @@ function rebuild(fit) {
     $('#srcMsg').className = 'warn';
   }
   S.sel = S.balls.filter(b => selected.has(b.sheetRow));
-  if (fit) { S.hiBanks.clear(); S.hiNets.clear(); }
+  if (fit) { S.hiBanks.clear(); S.hiNets.clear(); S.hidden.clear(); }
   for (const b of S.hiBanks) if (!S.bankIdx.has(b)) S.hiBanks.delete(b);
   if (S.sel.length) highlightSelection();
   renderSel(); renderSide();
@@ -463,7 +464,8 @@ function draw() {
     let ci = 0, bd = Infinity;
     corners.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; ci = i; } });
     const c = corners[ci], a = corners[(ci + 1) % 4], b = corners[(ci + 3) % 4];
-    const L = Math.min(S.pitch * 0.8 * S.scale, 40);
+    // clearly visible on dense packages too, but never a large part of the package
+    const L = Math.min(Math.max(S.pitch * 0.8 * S.scale, 28), 40, Math.min(x1 - x0, y1 - y0) * S.scale / 4);
     const u = (q) => { const dx = q[0] - c[0], dy = q[1] - c[1], n = Math.hypot(dx, dy) || 1; return [c[0] + dx / n * L, c[1] + dy / n * L]; };
     ctx.beginPath(); ctx.moveTo(...c); ctx.lineTo(...u(a)); ctx.lineTo(...u(b)); ctx.closePath();
     ctx.fillStyle = '#c9d1dc'; ctx.fill();
@@ -494,6 +496,12 @@ function draw() {
     const r = Math.max(b.r * S.scale, 0.8);
     const [sx, sy] = toScreen(b.x, b.y);
     if (sx < -r || sy < -r || sx > W + r || sy > H + r) continue;
+    if (isHidden(b)) {
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.lineWidth = 1; ctx.strokeStyle = '#2c3440'; ctx.stroke();
+      continue;
+    }
     const dim = highlighting && !S.hiBanks.has(b.bank) && !S.hiNets.has(netOf(b));
     ctx.globalAlpha = dim ? 0.22 : 1;
     const col = ballColor(b);
@@ -554,10 +562,12 @@ function drawCompass() {
 }
 
 /* ---------------- interaction ---------------- */
+const isHidden = b => S.hidden.has(netOf(b));
 function hit(sx, sy) {
   const [x, y] = toData(sx, sy);
   let best = null, bd = Infinity;
   for (const b of S.balls) {
+    if (isHidden(b)) continue;
     const d = (b.x - x) ** 2 + (b.y - y) ** 2;
     if (d <= Math.max(b.r, 3 / S.scale) ** 2 && d < bd) { bd = d; best = b; }
   }
@@ -593,7 +603,7 @@ cv.addEventListener('pointerup', e => {
   if (moved && S.mode === 'move') return;
   if (moved) {
     const [x0, y0, x1, y1] = box, between = (v, a, b) => v >= Math.min(a, b) && v <= Math.max(a, b);
-    const inside = S.balls.filter(b => { const [sx, sy] = toScreen(b.x, b.y); return between(sx, x0, x1) && between(sy, y0, y1); });
+    const inside = S.balls.filter(b => { if (isHidden(b)) return false; const [sx, sy] = toScreen(b.x, b.y); return between(sx, x0, x1) && between(sy, y0, y1); });
     select(add ? [...new Set([...S.sel, ...inside])] : inside);
     return;
   }
@@ -767,14 +777,20 @@ function renderSide() {
   const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
   $('#netCount').textContent = S.balls.length ? `${assigned} of ${S.balls.length} balls` : '';
   for (const n of S.hiNets) if (!byN.has(n)) S.hiNets.delete(n);     // no ball has it any more
-  $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size;
+  for (const n of S.hidden) if (!byN.has(n)) S.hidden.delete(n);
+  // what is selected or highlighted is always shown
+  for (const n of [...S.sel.map(netOf), ...S.hiNets]) S.hidden.delete(n);
+  $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size && !S.hidden.size;
   $('#netlist').innerHTML = ns.map(n => {
-    const pins = byN.get(n);
-    return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
+    const pins = byN.get(n), off = S.hidden.has(n), label = `${off ? 'Show' : 'Hide'} ${esc(n)}`;
+    return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}${off ? ' off' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
       <span class="v" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
-      <span class="b">${pins.length > 2 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
+      <span class="b">${pins.length > 2 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span>
+      <button class="eye" title="${label}" aria-label="${label}">${off ? EYE_OFF : EYE}</button></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
+const eye = extra => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${extra}</svg>`;
+const EYE = eye(''), EYE_OFF = eye('<path d="M4 20 20 4"/>');
 // A click highlights only this one (or nothing, if it already was the only one); Ctrl+click adds or removes it.
 function clickHighlight(e, which, key) {
   const { hiBanks, hiNets } = S, add = e.ctrlKey || e.metaKey;
@@ -786,9 +802,19 @@ function clickHighlight(e, which, key) {
   } else if (!only) S[which].add(key);
   renderSide(); draw();
 }
-$('#banksAll').onclick = $('#netsAll').onclick = () => select([]);
+$('#banksAll').onclick = $('#netsAll').onclick = () => { S.hidden.clear(); select([]); };
+function toggleHidden(n) {
+  if (!S.hidden.delete(n)) {
+    const rest = S.sel.filter(b => netOf(b) !== n);
+    if (rest.length < S.sel.length) select(rest, false);
+    S.hiNets.delete(n);
+    S.hidden.add(n);
+  }
+  S.hover = null; renderSide(); draw();
+}
 $('#netlist').addEventListener('click', e => {
   const n = e.target.closest('.vrow')?.dataset.n; if (n == null) return;
+  if (e.target.closest('.eye')) { toggleHidden(n); return; }
   clickHighlight(e, 'hiNets', n);
 });
 $('#banks').addEventListener('click', e => {
