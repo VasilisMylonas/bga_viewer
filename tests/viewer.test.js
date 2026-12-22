@@ -449,20 +449,27 @@ test('several banks and nets can be highlighted together', async () => {
     const [x, y] = toScreen(b.x, b.y), d = ctx.getImageData((x - b.r * S.scale * .7) * DPR, y * DPR, 1, 1).data;
     return Math.max(d[0], d[1], d[2]) > 150;
   }).map(b => b.pin));
-  await bank(1); await bank(2);
-  assert.deepEqual([await rows(), await bright()], [['1', '2'], ['A1', 'A2']]);
-  await net('GND');
+  const ctrl = async f => { await page.keyboard.down('Control'); await f(); await page.keyboard.up('Control'); };
+  await bank(1); await bank(2);                               // a plain click: only this one
+  assert.deepEqual([await rows(), await bright()], [['2'], ['A2']]);
+  await ctrl(() => bank(1)); await ctrl(() => net('GND'));
   assert.deepEqual([await rows(), await bright()], [['1', '2', 'GND'], ['A1', 'A2', 'A3']]);
   await exportFile();                                         // stays when exporting
   assert.deepEqual(await rows(), ['1', '2', 'GND']);
-  await bank(1);                                              // again: removes it
+  await ctrl(() => bank(1));                                  // again: removes it
   assert.deepEqual(await rows(), ['2', 'GND']);
-  await page.click('#netsAll');
+  await net('GND');
+  assert.deepEqual(await rows(), ['GND']);
+  await net('GND');                                           // the only one: ends it
   assert.deepEqual([await rows(), await bright()], [[], ['A1', 'A2', 'A3', 'A4']]);
+  await bank(1); await ctrl(() => net('VCC')); await page.click('#netsAll');
+  assert.deepEqual(await rows(), []);
   // a net that no longer exists doesn't leave everything dimmed
   await net('GND'); await page.evaluate(() => setNet(S.balls[2], ''));
   assert.equal((await bright()).length, 4);
-  // a selected ball highlights its bank; the first click in the list starts anew
+  // a selected ball highlights its bank
   await clickBall(0); await bank(2);
   assert.deepEqual([await rows(), await selected()], [['2'], []]);
+  await clickBall(0); await ctrl(() => bank(2));
+  assert.deepEqual(await rows(), ['1', '2']);
 });

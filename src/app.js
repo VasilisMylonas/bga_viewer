@@ -759,8 +759,8 @@ function renderSide() {
     // Rows are only recreated when the banks change; otherwise they are updated in place, to keep the focus.
     const same = el.children.length === S.banks.length && S.banks.every((b, i) => el.children[i].dataset.b === b);
     if (!same) {
-      el.innerHTML = S.banks.map(b => `<div class="bank" data-b="${esc(b)}">
-        <span class="sw"></span><span class="nm" title="${esc(b)}">${esc(b)}</span>
+      el.innerHTML = S.banks.map(b => `<div class="bank" data-b="${esc(b)}" title="Highlight bank ${esc(b)} (Ctrl+click to add or remove it)">
+        <span class="sw"></span><span class="nm">${esc(b)}</span>
         <span class="ct"></span>
         <input type="text" placeholder="–" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`).join('');
     }
@@ -781,27 +781,32 @@ function renderSide() {
   $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size;
   $('#netlist').innerHTML = ns.map(n => {
     const pins = byN.get(n);
-    return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
-      <span class="v" title="${esc(n)}" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
+    return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
+      <span class="v" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
       <span class="b">${pins.length > 12 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
-// Each click adds or removes one. With balls selected, only their bank is highlighted: starts anew.
-function toggleHighlight(which, key) {
-  if (S.sel.length) select([]);
-  if (!S[which].delete(key)) S[which].add(key);
+// A click highlights only this one (or nothing, if it already was the only one); Ctrl+click adds or removes it.
+function clickHighlight(e, which, key) {
+  const { hiBanks, hiNets } = S, add = e.ctrlKey || e.metaKey;
+  const only = hiBanks.size + hiNets.size === 1 && S[which].has(key) && !S.sel.length;
+  select([]);                                                // also ends the highlight
+  if (add) {
+    Object.assign(S, { hiBanks, hiNets });
+    if (!S[which].delete(key)) S[which].add(key);
+  } else if (!only) S[which].add(key);
   renderSide(); draw();
 }
 $('#banksAll').onclick = $('#netsAll').onclick = () => select([]);
 $('#netlist').addEventListener('click', e => {
   const n = e.target.closest('.vrow')?.dataset.n; if (n == null) return;
-  toggleHighlight('hiNets', n);
+  clickHighlight(e, 'hiNets', n);
 });
 $('#banks').addEventListener('click', e => {
   if (e.target.tagName === 'INPUT') return;
   const row = e.target.closest('.bank'); if (!row) return;
   const b = row.dataset.b;
-  toggleHighlight('hiBanks', b);
+  clickHighlight(e, 'hiBanks', b);
 });
 $('#banks').addEventListener('change', e => {
   const b = e.target.dataset.b; if (b == null) return;
