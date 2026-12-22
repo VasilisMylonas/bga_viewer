@@ -59,7 +59,7 @@ const saved = () => page.waitForFunction(() => document.querySelector('#noticeTe
 
 test('opens the startup file and saves into it, more than once', async () => {
   await setNet(0, 'N1');
-  assert.match(await page.textContent('#fname'), /1 change not saved/);
+  assert.match(await page.textContent('#changes'), /1 change not saved/);
   await page.keyboard.press('Control+s'); await saved();
   assert.equal(await disk(), CSV.replace('A1,0,0,1,', 'A1,0,0,1,N1'));
   assert.equal(await page.textContent('#fname'), 'a.csv');
@@ -77,7 +77,7 @@ test('an edit made while saving stays pending', async () => {
   await setNet(0, 'N2'); await setNet(1, 'N3');
   await page.evaluate(() => window.disk.go()); await saved();
   assert.match(await disk(), /A1,0,0,1,N1,\nA2,1,0,2,,/);
-  assert.match(await page.textContent('#fname'), /2 changes not saved/);
+  assert.match(await page.textContent('#changes'), /2 changes not saved/);
   await page.click('#save');
   await page.waitForFunction(() => /N2,\nA2,1,0,2,N3/.test(window.disk.text()));
 });
@@ -90,7 +90,7 @@ test('a failed save keeps the changes', async () => {
   await assert.doesNotReject(async () => { while (!dialogs.length) await page.waitForTimeout(20); });
   assert.match(dialogs[0], /Not saved.*used by another process/);
   assert.equal(await disk(), CSV);
-  assert.match(await page.textContent('#fname'), /1 change not saved/);
+  assert.match(await page.textContent('#changes'), /1 change not saved/);
 });
 
 test('reloads when another program changes the file, keeping columns and view', async () => {
@@ -126,7 +126,7 @@ test('a copy leaves the changes pending for the file itself', async () => {
   await page.waitForFunction(() => window.disk.copies.length === 1);
   assert.match(await page.evaluate(() => window.disk.copies[0]), /A1,0,0,1,N1/);
   assert.equal(await disk(), CSV);
-  assert.match(await page.textContent('#fname'), /1 change not saved/);
+  assert.match(await page.textContent('#changes'), /1 change not saved/);
 });
 
 test('XLS can only be saved as a copy', async () => {
@@ -140,7 +140,7 @@ test('XLS can only be saved as a copy', async () => {
   await setNet(0, 'N1');
   await page.evaluate(() => { window.disk.copyOk = false; });
   await page.click('#export');                                // cancelled
-  assert.match(await page.textContent('#fname'), /1 change not exported/);
+  assert.match(await page.textContent('#changes'), /1 change not exported/);
   await page.evaluate(() => { window.disk.copyOk = true; });
   await page.click('#export');
   await page.waitForFunction(() => !pendingCount());

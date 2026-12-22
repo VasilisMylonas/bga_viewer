@@ -95,9 +95,7 @@ if (Desktop) {
   $('#save').onclick = save;
   $('#export').textContent = 'Save a copy…';
   $('#export').title = 'Save a copy of the file with the Net and Voltage columns filled in';
-  $('#fileHint').textContent = 'Save writes the nets and voltages into the file itself; everything else in it, including formatting, ' +
-    'stays as it is. The first save keeps a .bga-backup copy next to it. If another program changes the file, it is reloaded. ' +
-    '.xls and .ods files can only be saved as a copy, without formatting.';
+  $('#fileHint').textContent = 'Save writes into the file. The first save keeps a backup next to it.';
   $('#fileLabel').onclick = async e => {
     e.preventDefault();
     try { await openHandle(await invoke('pick')); } catch (err) { fail('Could not open', err); }

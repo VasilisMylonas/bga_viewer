@@ -58,7 +58,7 @@ test('CSV: set net and voltage, export, reopen', async () => {
   await open('a.csv', CSV);
   await setNet(0, 'CLK');
   await bankInput('2').fill('1.8'); await page.keyboard.press('Enter');
-  assert.match(await text('#fname'), /2 changes not exported/);
+  assert.match(await text('#changes'), /2 changes not exported/);
   const out = await exportText();
   assert.deepEqual(out.slice(0, 4),
     ['Pin,X,Y,Bank,Name,Net,Voltage', 'A1,0,2,1,foo,CLK,', 'A2,1,2,1,bar,,', 'B1,0,1,2,baz,,1.8']);

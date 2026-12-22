@@ -72,7 +72,7 @@ function detectSep(text, fallback) {
 function openWorkbook(wb, name, confirmed = false, { source = null, file = null } = {}) {
   if (!confirmed && !confirmDiscard()) return;
   Object.assign(S, { wb, source, file, fileName: name });
-  $('#sourceBox').hidden = false;
+  $('#sourceBox').hidden = $('#fileBox').hidden = $('#viewBox').hidden = false;
   const sel = $('#sheet');
   sel.innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
   $('#sheetRow').style.display = wb.SheetNames.length > 1 ? '' : 'none';
@@ -671,9 +671,15 @@ function commonBank() {
 const pinList = balls => balls.slice(0, 12).map(b => b.pin || '#' + b.rowNo).join(', ') + (balls.length > 12 ? ', …' : '');
 function renderSel() {
   const { sel } = S, one = sel.length === 1 ? sel[0] : null;
-  $('#selCount').textContent = sel.length > 1 ? `(${sel.length} balls)` : '';
-  $('#selEmpty').hidden = sel.length > 0; $('#selBody').hidden = !sel.length;
-  if (!sel.length) return;
+  $('#selCount').textContent = sel.length > 1 ? `${sel.length} balls` : '';
+  $('#selEmpty').hidden = sel.length > 0;
+  $('#selNone').hidden = !sel.length;
+  for (const id of ['#netInput', '#netApply', '#netClear', '#voltInput']) $(id).disabled = !sel.length;
+  if (!sel.length) {
+    $('#selInfo').innerHTML = ''; $('#netInput').value = $('#voltInput').value = '';
+    $('#netInput').placeholder = $('#netMsg').textContent = $('#voltMsg').textContent = '';
+    return;
+  }
   const banks = [...new Set(sel.map(b => b.bank))], bank = commonBank();
   const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`, nm = t => t ? `<span class="nm">${esc(t)}</span>` : '—';
   $('#selInfo').innerHTML = row(one ? 'Pin' : 'Pins', nm(pinList(sel))) +
@@ -682,7 +688,7 @@ function renderSel() {
 
   const nets = new Set(sel.map(netOf));
   if (!typed.net) $('#netInput').value = nets.size === 1 ? [...nets][0] : '';
-  $('#netInput').placeholder = nets.size > 1 ? 'Different nets' : 'Net name';
+  $('#netInput').placeholder = nets.size > 1 ? 'Different nets' : '';
   const names = new Set(S.balls.map(netOf).filter(Boolean));  // suggest nets already used
   $('#netNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
   const net = nets.size === 1 ? [...nets][0] : '', others = net ? S.balls.filter(b => netOf(b) === net && !sel.includes(b)) : [];
@@ -690,8 +696,8 @@ function renderSel() {
 
   $('#voltInput').disabled = bank === null;
   if (!typed.volt) $('#voltInput').value = bank === null ? '' : voltOf(bank);
-  $('#voltMsg').textContent = bank !== null ? `Applies to all ${S.bankIdx.get(bank).count} balls of bank ${bank}`
-    : banks.length > 1 ? 'The balls are in different banks: set each voltage under Banks' : 'These balls have no bank';
+  $('#voltMsg').textContent = bank !== null ? `For all ${S.bankIdx.get(bank).count} balls of bank ${bank}`
+    : banks.length > 1 ? 'Set each bank below' : 'These balls have no bank';
 }
 
 // What is typed is applied by Enter, Set or going on to something else; only Escape discards it.
@@ -756,9 +762,10 @@ $('#redo').onclick = redo;
 /* ---------------- side panel ---------------- */
 function renderSide() {
   const el = $('#banks');
-  $('#bankCount').textContent = S.banks.length ? `(${S.banks.length})` : '';
+  $('#bankHead').hidden = !S.banks.length;
+  $('#bankCount').textContent = S.banks.length || '';
   if (!S.banks.length) {
-    el.innerHTML = `<div class="hint">${S.balls.length ? 'No banks found.' : 'No data loaded.'}</div>`;
+    el.innerHTML = `<div class="hint">${S.balls.length ? 'No banks found.' : 'No file open.'}</div>`;
   } else {
     // Rows are only recreated when the banks change; otherwise they are updated in place, to keep the focus.
     const same = el.children.length === S.banks.length && S.banks.every((b, i) => el.children[i].dataset.b === b);
@@ -766,7 +773,7 @@ function renderSide() {
       el.innerHTML = S.banks.map(b => `<div class="bank" data-b="${esc(b)}">
         <span class="sw"></span><span class="nm" title="${esc(b)}">${esc(b)}</span>
         <span class="ct"></span>
-        <input type="text" placeholder="— V" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`).join('');
+        <input type="text" placeholder="–" data-b="${esc(b)}" list="voltPresets" title="Voltage for all balls in bank ${esc(b)}"></div>`).join('');
     }
     S.banks.forEach((b, i) => {
       const row = el.children[i], bi = S.bankIdx.get(b), v = voltOf(b), input = row.querySelector('input');
@@ -780,7 +787,7 @@ function renderSide() {
   for (const b of S.balls) { const n = netOf(b); if (n) { if (!byN.has(n)) byN.set(n, []); byN.get(n).push(b.pin || '#' + b.rowNo); } }
   const ns = [...byN.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
-  $('#netCount').textContent = S.balls.length ? `(${assigned}/${S.balls.length} balls)` : '';
+  $('#netCount').textContent = S.balls.length ? `${assigned} of ${S.balls.length} balls` : '';
   $('#netlist').innerHTML = ns.map(n => {
     const pins = byN.get(n);
     return `<div class="vrow${S.selNet === n ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
@@ -847,8 +854,9 @@ function readFileVolts() {
 const pendingCount = () => Object.keys(S.nets).length + Object.keys(S.volts).length;
 function updateDirty() {
   const n = pendingCount();
-  $('#fname').innerHTML = S.fileName ? esc(S.fileName) +
-    (n ? ` <span class="warn">· ${n} change${n > 1 ? 's' : ''} not ${canSave() ? 'saved' : 'exported'}</span>` : '') : '';
+  $('#fname').textContent = S.fileName;
+  $('#changes').textContent = n ? `${n} change${n > 1 ? 's' : ''} not ${canSave() ? 'saved' : 'exported'}` : 'No changes';
+  $('#changes').className = n ? 'warn' : 'hint';
   updateHistory();
   $('#fname').title = S.file ? S.file.path : '';
   $('#export').classList.toggle('primary', n > 0 && !canSave());
@@ -1135,7 +1143,7 @@ function showError(msg) {
 }
 window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
 
-setMode('select'); updateHistory();
+setMode('select'); updateHistory(); renderSel();
 viewChanged();
 resize();
 if (typeof XLSX === 'undefined') {

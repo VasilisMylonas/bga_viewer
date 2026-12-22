@@ -8,18 +8,26 @@
 </head>
 <body>
 <aside class="left">
-  <h1>BGA Ballout Viewer <span>offline</span></h1>
+  <h1>BGA Ballout Viewer</h1>
 
-  <label class="file" id="fileLabel">
-    <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods">
-    Open CSV / Excel…<br><span class="hint">or drop a file anywhere</span>
-  </label>
-  <div class="fname" id="fname"></div>
-  <button id="save" title="Save the nets and voltages into the file (Ctrl+S)" hidden disabled>Save</button>
-  <label class="row demos">Demo <select id="demoSel"><option value="">Load a demo…</option></select></label>
+  <section>
+    <label class="file" id="fileLabel">
+      <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods">
+      Open Excel / CSV…
+    </label>
+    <div id="fileBox" hidden>
+      <div class="fname" id="fname"></div>
+      <div id="changes"></div>
+      <div class="btns">
+        <button id="save" title="Save the nets and voltages into the file (Ctrl+S)" hidden disabled>Save</button>
+        <button id="export" title="Download a copy of the file with your nets and voltages filled in">Export a copy</button>
+      </div>
+      <div class="hint" id="fileHint">Downloads a copy with your nets and voltages. Your file is not changed.</div>
+    </div>
+  </section>
 
-  <div id="sourceBox" hidden>
-    <h2>Source</h2>
+  <section id="sourceBox" hidden>
+    <h2>Columns</h2>
     <label class="row" id="sheetRow">Sheet <select id="sheet"></select></label>
     <label class="row">Header row <input type="number" id="headerRow" min="0" title="0 = no header row"></label>
     <label class="row">X <select id="mapX"></select></label>
@@ -27,42 +35,39 @@
     <label class="row">Pin <select id="mapPin"></select></label>
     <label class="row">Bank <select id="mapBank"></select></label>
     <label class="row">Name <select id="mapName"></select></label>
-    <label class="row" title="Comma-separated list of alternate names">Alt <select id="mapAlt"></select></label>
+    <label class="row" title="Comma-separated list of alternate names">Alt names <select id="mapAlt"></select></label>
     <label class="row" title="Per-ball net. If there is no such column, one is added when you set a net.">Net <select id="mapNet"></select></label>
     <label class="row" title="Per-bank voltage, repeated on every ball. If there is no such column, one is added when you set a voltage.">Voltage <select id="mapVolt"></select></label>
     <div id="srcMsg" class="hint"></div>
-  </div>
+  </section>
 
-  <h2>Orientation</h2>
-  <label class="row" title="How the X/Y numbers in the file were drawn">Data is <select id="srcConv">
-    <option value="top-up">Top · Y up (drawing)</option>
-    <option value="top-down">Top · Y down (screen)</option>
-    <option value="bottom-up">Bottom · Y up</option>
-    <option value="bottom-down">Bottom · Y down</option>
-  </select></label>
-  <div class="hint" style="margin:2px 0 4px">Check that the A1 corner ◤ and the +X/+Y arrows match the datasheet.</div>
+  <section id="viewBox" hidden>
+    <h2>View</h2>
+    <label class="row">Find <input type="search" id="find" placeholder="Pin, name or net"></label>
+    <div class="hint" id="findMsg"></div>
+    <label class="row">Color by <select id="colorMode">
+      <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
+    <label class="row" title="How the X/Y numbers in the file were drawn">File drawn <select id="srcConv">
+      <option value="top-up">From top, Y up</option>
+      <option value="top-down">From top, Y down</option>
+      <option value="bottom-up">From bottom, Y up</option>
+      <option value="bottom-down">From bottom, Y down</option>
+    </select></label>
+    <div class="hint">Check that corner A1 ◤ matches the datasheet.</div>
+  </section>
 
-  <h2>Display</h2>
-  <label class="row">Color by <select id="colorMode">
-    <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
-  <label class="row">Find <input type="search" id="find" placeholder="Pin, name, alt, net  (/)"></label>
-  <div class="hint" id="findMsg"></div>
-
-  <h2>File</h2>
-  <div class="btns">
-    <button id="export" title="Download a copy of the file with the Net and Voltage columns filled in">Export</button>
-  </div>
-  <div class="hint" id="fileHint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
-    filled in. In .xlsx and .xlsm files everything else, including formatting, charts and
-    images, stays as it is; .xls and .ods files lose their formatting.
-    The original file is never changed.</div>
-
-  <h2>Shortcuts</h2>
-  <div class="hint">
-    Wheel zoom · <kbd>Ctrl</kbd>+click add or remove a ball<br>
-    <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> undo, redo · <kbd>/</kbd> find · <kbd>Esc</kbd> deselect<br>
-    <kbd>R</kbd> / <kbd>⇧R</kbd> rotate · <kbd>B</kbd> top/bottom · <kbd>F</kbd> fit
-  </div>
+  <section class="last">
+    <h2>Help</h2>
+    <label class="row">Demo <select id="demoSel"><option value="">Load a demo…</option></select></label>
+    <table class="keys">
+      <tr><td>Wheel</td><td>Zoom</td></tr>
+      <tr><td>Ctrl+click</td><td>Add or remove a ball</td></tr>
+      <tr><td>Ctrl+Z, Ctrl+Y</td><td>Undo, redo</td></tr>
+      <tr><td>Esc</td><td>Deselect</td></tr>
+      <tr><td>R, B, F</td><td>Rotate, top/bottom, fit</td></tr>
+      <tr><td>/</td><td>Find</td></tr>
+    </table>
+  </section>
 </aside>
 
 <main id="main">
@@ -88,29 +93,31 @@
 </main>
 
 <aside class="right">
-  <div id="selBox">
-    <h2 style="margin-top:4px">Selected <span id="selCount"></span></h2>
-    <div class="hint" id="selEmpty">Click a ball, or drag a box around several, to set their net and voltage here.</div>
-    <div id="selBody" hidden>
-      <table class="info" id="selInfo"></table>
-      <label for="netInput">Net</label>
-      <div class="set">
-        <input type="text" id="netInput" placeholder="Net name" list="netNames" autocomplete="off">
-        <button class="primary" id="netApply">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button>
-      </div>
-      <datalist id="netNames"></datalist>
-      <div class="hint" id="netMsg"></div>
-      <label for="voltInput">Voltage</label>
-      <div class="set"><input type="text" id="voltInput" placeholder="— V" list="voltPresets" autocomplete="off"></div>
-      <div class="hint" id="voltMsg"></div>
-      <button id="selNone">Deselect</button>
+  <section id="selBox">
+    <h2><span>Selected <span id="selCount"></span></span><button id="selNone">Deselect</button></h2>
+    <div class="info">
+      <div class="hint" id="selEmpty">Click a ball, or drag a box around several.</div>
+      <table id="selInfo"></table>
     </div>
+    <label class="row">Net <input type="text" id="netInput" list="netNames" autocomplete="off"></label>
+    <div class="under"><button class="primary" id="netApply">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button></div>
+    <div class="hint under" id="netMsg"></div>
+    <label class="row">Voltage <input type="text" id="voltInput" list="voltPresets" autocomplete="off"></label>
+    <div class="hint under" id="voltMsg"></div>
+    <datalist id="netNames"></datalist>
+    <datalist id="voltPresets"></datalist>
+  </section>
+  <div class="lists">
+    <section>
+      <h2><span>Banks <span id="bankCount"></span></span></h2>
+      <div class="bank head" id="bankHead" hidden><span></span><span>Bank</span><span>Balls</span><span>Voltage</span></div>
+      <div class="banks" id="banks"><div class="hint">No file open.</div></div>
+    </section>
+    <section>
+      <h2><span>Nets <span id="netCount"></span></span></h2>
+      <div class="vlist" id="netlist"><div class="hint">No nets yet.</div></div>
+    </section>
   </div>
-  <h2>Banks <span id="bankCount"></span></h2>
-  <div class="banks" id="banks"><div class="hint">No data loaded.</div></div>
-  <datalist id="voltPresets"></datalist>
-  <h2>Nets <span id="netCount"></span></h2>
-  <div class="vlist" id="netlist"><div class="hint">No nets yet.</div></div>
 </aside>
 
 <footer>
