@@ -37,9 +37,9 @@ async function clickBall(i) {
     return [r.x + sx, r.y + sy];
   }, i);
   await page.mouse.click(x, y);
-  await page.waitForFunction(i => S.popBall === S.balls[i] && document.activeElement.id === 'popNet', i);
+  await page.waitForFunction(i => S.sel.length === 1 && S.sel[0] === S.balls[i] && document.activeElement.id === 'netInput', i);
 }
-async function setNet(i, net) { await clickBall(i); await page.fill('#popNet', net); await page.keyboard.press('Enter'); await page.click('#popClose'); }
+async function setNet(i, net) { await clickBall(i); await page.fill('#netInput', net); await page.keyboard.press('Enter'); }
 const bankInput = b => page.locator(`#banks input[data-b="${b}"]`);
 const text = sel => page.textContent(sel);
 
@@ -215,7 +215,7 @@ test('nets stay on their row when the Pin column changes', async () => {
   await setNet(0, 'N1');
   await page.selectOption('#mapPin', { label: 'E · Name' });
   assert.deepEqual(dialogs, []);
-  assert.equal((await exportText())[1], 'A1,0,2,1,foo,N1,');
+  assert.equal((await exportText())[1], 'A1,0,2,1,foo,N1');
 });
 
 test('changing the Bank column asks before dropping voltages', async () => {
@@ -238,31 +238,31 @@ test('a header row change asks before dropping the net of a row it hides', async
   await page.fill('#headerRow', '2'); await page.keyboard.press('Tab');
   assert.equal(dialogs.length, 1);
   assert.equal(await page.inputValue('#headerRow'), '1');
-  assert.equal((await exportText())[1], 'A1,0,2,1,foo,N1,');
+  assert.equal((await exportText())[1], 'A1,0,2,1,foo,N1');
 });
 
 test('balls with the same pin name have separate nets', async () => {
   await open('a.csv', 'Pin,X,Y,Bank\nGND,0,0,1\nGND,1,0,1\nA3,0,1,1\nA4,1,1,1\n');
   await setNet(0, 'N1');
-  assert.deepEqual((await exportText()).slice(1, 3), ['GND,0,0,1,N1,', 'GND,1,0,1,,']);
+  assert.deepEqual((await exportText()).slice(1, 3), ['GND,0,0,1,N1', 'GND,1,0,1,']);
 });
 
-test('a typed net is saved on leaving the popover, and discarded by Escape', async () => {
+test('a typed net is saved on going on to another ball, and discarded by Escape', async () => {
   await page.evaluate(() => loadDemo('bga'));
   const last = await page.evaluate(() => S.balls.length - 1);
   await clickBall(0); await page.keyboard.type('CLK');
   await clickBall(last);
-  assert.equal(await page.inputValue('#popNet'), '');
-  await page.keyboard.type('RST'); await page.click('#popClose');
+  assert.equal(await page.inputValue('#netInput'), '');
+  await page.keyboard.type('RST'); await page.click('#selNone');
   await clickBall(last - 1); await page.keyboard.type('NO'); await page.keyboard.press('Escape');
   await clickBall(last - 2); await page.keyboard.type('EXP');
-  assert.deepEqual(await page.evaluate(() => { commitNet(); return S.balls.map(netOf).filter(Boolean); }), ['CLK', 'EXP', 'RST']);
+  assert.deepEqual(await page.evaluate(() => { commitTyped(); return S.balls.map(netOf).filter(Boolean); }), ['CLK', 'EXP', 'RST']);
 });
 
 test('a typed net is included when exporting straight away', async () => {
   await open('a.csv', CSV);
   await clickBall(0); await page.keyboard.type('CLK');
-  assert.equal((await exportText())[1], 'A1,0,2,1,foo,CLK,');
+  assert.equal((await exportText())[1], 'A1,0,2,1,foo,CLK');
 });
 
 test('text files keep their separator', async () => {
@@ -270,11 +270,13 @@ test('text files keep their separator', async () => {
   for (const [name, sep] of [['a.csv', ';'], ['b.csv', '\t'], ['c.tsv', '\t'], ['d.txt', '|'], ['e.txt', ';']]) {
     await open(name, rows.map(r => r.join(sep)).join('\r\n'));
     assert.deepEqual(await page.evaluate(() => S.balls.map(b => [b.x, b.y, b.alt.length])), [[0.5, 0.5, 3], [1.5, 0.5, 2]], name);
-    const want = rows.map((r, i) => [...r, ...(i ? ['', ''] : ['Net', 'Voltage'])].join(sep)).join('\r\n');
+    await page.evaluate(() => { setNet(S.balls[0], 'N1'); setVolt('1', '1.8'); });
+    const want = rows.map((r, i) => [...r, ...(i === 1 ? ['N1', '1.8'] : i ? ['', '1.8'] : ['Net', 'Voltage'])].join(sep)).join('\r\n');
     assert.equal((await exportFile()).toString(), want, name);
   }
   await open('f.csv', 'Pin,X,Y,Bank,Alt\nA1,0,0,1,"a;b;c"\nA2,1,0,1,d;e\n');
-  assert.equal((await exportText())[0], 'Pin,X,Y,Bank,Alt,Net,Voltage');
+  await page.evaluate(() => setVolt('1', '1.8'));
+  assert.equal((await exportText())[0], 'Pin,X,Y,Bank,Alt,Voltage');
 });
 
 test('a first file without X/Y columns asks for them', async () => {
@@ -302,4 +304,101 @@ test('row letters get distinct, ordered positions', async () => {
   assert.deepEqual(await load([...all, 'AA']), [...all, 'AA'].map((_, i) => i + 1));
   const jedec = [...'ABCDEFGHJKLMNPRTUVWY', 'AA', 'AB'];     // no gaps for the skipped letters
   assert.deepEqual(await load(jedec), jedec.map((_, i) => i + 1));
+});
+
+test('Net and Voltage columns are only added when something was entered', async () => {
+  await open('a.csv', CSV);
+  assert.equal((await exportFile()).toString(), CSV);
+  await page.evaluate(() => { setNet(S.balls[0], 'N1'); undo(); });
+  assert.equal((await exportFile()).toString(), CSV);
+  await page.evaluate(() => setVolt('1', '1.8'));
+  assert.deepEqual((await exportText()).slice(0, 2), ['Pin,X,Y,Bank,Name,Voltage', 'A1,0,2,1,foo,1.8']);
+  await page.evaluate(() => setNet(S.balls[1], 'N1'));
+  assert.deepEqual((await exportText()).slice(0, 3), ['Pin,X,Y,Bank,Name,Voltage,Net', 'A1,0,2,1,foo,1.8,', 'A2,1,2,1,bar,1.8,N1']);
+});
+
+test('a bank has one voltage: mixed ones in the file are made the same', async () => {
+  await open('a.csv', 'Pin,X,Y,Bank,Voltage\nA1,0,0,1,1.8\nA2,1,0,1,1.8\nA3,2,0,1,3.3\n');
+  assert.match(await text('#srcMsg'), /Mixed voltages/);
+  assert.equal((await exportText())[3], 'A3,2,0,1,1.8');
+});
+
+const at = i => page.evaluate(i => {
+  const r = cv.getBoundingClientRect(), [x, y] = toScreen(S.balls[i].x, S.balls[i].y);
+  return [r.x + x, r.y + y, S.balls[i].r * S.scale];
+}, i);
+async function box(i, j) {
+  const [x0, y0, r] = await at(i), [x1, y1] = await at(j);
+  await page.mouse.move(x0 - r - 5, y0 - r - 5); await page.mouse.down();
+  await page.mouse.move(x1 + r, y1 + r, { steps: 3 }); await page.mouse.up();
+}
+const selected = () => page.evaluate(() => S.sel.map(b => b.pin).sort());
+
+test('select several balls with a box or Ctrl+click and set one net', async () => {
+  await open('a.csv', CSV);
+  await box(0, 3);
+  assert.deepEqual(await selected(), ['A1', 'A2', 'B1', 'B2']);
+  assert.match(await text('#selCount'), /4 balls/);
+  assert.ok(await page.isDisabled('#voltInput'));             // two banks
+  for (const i of [1, 4]) { const [x, y] = await at(i); await page.keyboard.down('Control'); await page.mouse.click(x, y); await page.keyboard.up('Control'); }
+  assert.deepEqual(await selected(), ['A1', 'B1', 'B2', 'C1']);
+  await page.fill('#netInput', 'GND'); await page.click('#netApply');
+  assert.deepEqual(await page.evaluate(() => S.balls.map(netOf)), ['GND', '', 'GND', 'GND', 'GND', '']);
+  // different nets: leaving the empty field alone changes nothing, Clear does
+  await box(0, 5);
+  assert.equal(await page.getAttribute('#netInput', 'placeholder'), 'Different nets');
+  await page.click('#netApply');
+  assert.equal(await page.evaluate(() => S.balls.filter(netOf).length), 4);
+  await page.click('#netClear');
+  assert.equal(await page.evaluate(() => S.balls.filter(netOf).length), 0);
+  await page.click('#undo');                                  // one step for all balls
+  assert.equal(await page.evaluate(() => S.balls.filter(netOf).length), 4);
+});
+
+test('the panel sets the voltage of the whole bank', async () => {
+  await open('a.csv', CSV);
+  await clickBall(2);
+  assert.match(await text('#voltMsg'), /all 4 balls of bank 2/);
+  await page.keyboard.type('CLK');
+  await page.click('#voltInput'); await page.keyboard.type('3.3');
+  await clickBall(0);                                         // both are applied on going on
+  assert.deepEqual(await page.evaluate(() => [netOf(S.balls[2]), netOf(S.balls[0]), S.volts]), ['CLK', '', { 2: '3.3' }]);
+  assert.equal(await bankInput('2').inputValue(), '3.3');
+  assert.equal(await page.inputValue('#voltInput'), '');
+});
+
+test('undo and redo, also across an export', async () => {
+  await open('a.csv', CSV);
+  assert.ok(await page.isDisabled('#undo'));
+  await setNet(0, 'N1'); await setNet(0, 'N2');
+  await bankInput('1').fill('1.8'); await page.keyboard.press('Enter');
+  const state = () => page.evaluate(() => [netOf(S.balls[0]), voltOf('1'), pendingCount()]);
+  await page.click('#undo'); assert.deepEqual(await state(), ['N2', '', 1]);
+  await page.keyboard.press('Control+z'); assert.deepEqual(await state(), ['N1', '', 1]);
+  await page.click('#redo'); await page.keyboard.press('Control+y');
+  assert.deepEqual(await state(), ['N2', '1.8', 2]);
+  assert.ok(await page.isDisabled('#redo'));
+  await exportFile();
+  assert.deepEqual(await state(), ['N2', '1.8', 0]);
+  await page.click('#undo'); await page.click('#undo'); await page.click('#undo');
+  assert.deepEqual(await state(), ['', '', 2]);
+  assert.equal((await exportText())[1], 'A1,0,2,1,foo,,');
+  await open('b.csv', CSV);
+  assert.ok(await page.isDisabled('#undo') && await page.isDisabled('#redo'));
+});
+
+test('view buttons', async () => {
+  await open('a.csv', CSV);
+  const view = () => page.evaluate(() => [S.rot, S.dispSide, S.panX, +S.scale.toFixed(3)]);
+  const [, , , scale] = await view();
+  await page.click('#zoomIn'); assert.ok((await view())[3] > scale);
+  await page.click('#zoomOut'); assert.equal((await view())[3], scale);
+  await page.click('#rotR'); assert.equal((await view())[0], 90);
+  await page.click('#rotL'); assert.equal((await view())[0], 0);
+  await page.click('#vBottom'); assert.equal((await view())[1], 'bottom');
+  await page.click('#vTop');
+  await page.click('#mMove'); await box(0, 3);
+  assert.ok((await view())[2] > 0);
+  assert.deepEqual(await selected(), []);
+  await page.click('#fit'); assert.equal((await view())[2], 0);
 });

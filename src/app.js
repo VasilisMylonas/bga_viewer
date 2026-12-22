@@ -20,7 +20,8 @@ const S = {
   cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
   colorMode: 'bank',
-  hover: null, selBank: null, found: [], findQ: '', findI: 0, popBall: null,
+  hover: null, selBank: null, found: [], findQ: '', findI: 0,
+  sel: [], mode: 'select', box: null,           // sel: selected balls; mode: what dragging does; box: while dragging
 };
 
 /* ---------------- file loading ---------------- */
@@ -96,7 +97,7 @@ function reopenWorkbook(wb, { source, file }) {
   $('#sheetRow').style.display = wb.SheetNames.length > 1 ? '' : 'none';
   S.rows = sheetRows(sheet); S.origin = sheetOrigin(sheet);
   if (headerRow > S.rows.length || header() !== before) { selectSheet(sheet); return; }
-  S.nets = {}; S.volts = {};
+  S.nets = {}; S.volts = {}; clearHistory();
   refreshMapping(); rebuild(false);
 }
 
@@ -113,7 +114,7 @@ function selectSheet(name) {
   S.sheet = name;
   S.rows = sheetRows(name);
   S.origin = sheetOrigin(name);
-  S.nets = {}; S.volts = {};
+  S.nets = {}; S.volts = {}; clearHistory();
   updateDirty();
   const h = detectHeader(S.rows);
   S.headerRow = h.row;
@@ -200,8 +201,10 @@ const cellStr = v => String(v ?? '').trim();
 
 function rebuild(fit) {
   const { map } = S;
-  S.balls = []; S.banks = []; S.bankIdx = new Map();
-  S.hover = S.popBall = null; S.selNet = null; S.found = []; S.findQ = ''; S.selBank = null; hidePop(); $('#findMsg').textContent = '';
+  const selected = new Set(fit ? [] : S.sel.map(b => b.sheetRow));    // stays selected when the view stays
+  S.balls = []; S.banks = []; S.bankIdx = new Map(); S.sel = [];
+  typed.net = typed.volt = false;
+  S.hover = null; S.selNet = null; S.found = []; S.findQ = ''; $('#findMsg').textContent = '';
   let msg = '';
   if (map.x < 0 || map.y < 0) {
     msg = 'Select the X and Y columns.';
@@ -257,7 +260,9 @@ function rebuild(fit) {
       `${S.dups.length} pair(s) of balls at the same position: ${list}${S.dups.length > 4 ? ', …' : ''}.`;
     $('#srcMsg').className = 'warn';
   }
-  renderSide();
+  S.sel = S.balls.filter(b => selected.has(b.sheetRow));
+  S.selBank = commonBank();
+  renderSel(); renderSide();
   updateDirty();
   updateStatus();
   if (fit) fitView(); else draw();
@@ -515,12 +520,17 @@ function draw() {
   ctx.globalAlpha = 1;
 
   const rings = S.found.map(b => [b, '#ff5d8f', 3]);
-  rings.push([S.hover, '#ffffff', 2], [S.popBall, '#4fa3ff', 3]);
+  rings.push([S.hover, '#ffffff', 2], ...S.sel.map(b => [b, '#4fa3ff', 3]));
   for (const [b, color, w] of rings) {
     if (!b) continue;
     const [sx, sy] = toScreen(b.x, b.y);
     ctx.beginPath(); ctx.arc(sx, sy, Math.max(b.r * S.scale, 0.8) + 3, 0, Math.PI * 2);
     ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke();
+  }
+  if (S.box) {
+    const [a, b, c, d] = S.box;
+    ctx.fillStyle = 'rgba(79,163,255,.15)'; ctx.fillRect(a, b, c - a, d - b);
+    ctx.lineWidth = 1; ctx.strokeStyle = '#4fa3ff'; ctx.strokeRect(a, b, c - a, d - b);
   }
 }
 
@@ -561,16 +571,21 @@ function hit(sx, sy) {
   return best;
 }
 
+// Dragging draws a selection box or moves the view, depending on the Select / Move switch.
 let drag = null;
 cv.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
   drag = { x: e.offsetX, y: e.offsetY, px: S.panX, py: S.panY, moved: false };
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', e => {
   if (drag) {
     const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; cv.classList.add('dragging'); hideTip(); }
-    if (drag.moved) { S.panX = drag.px + dx; S.panY = drag.py + dy; if (S.popBall) placePop(); draw(); return; }
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; S.hover = null; hideTip(); if (S.mode === 'move') cv.classList.add('dragging'); }
+    if (drag.moved) {
+      if (S.mode === 'move') { S.panX = drag.px + dx; S.panY = drag.py + dy; } else S.box = [drag.x, drag.y, e.offsetX, e.offsetY];
+      draw(); return;
+    }
   }
   const b = hit(e.offsetX, e.offsetY);
   if (b !== S.hover) { S.hover = b; draw(); }
@@ -579,22 +594,32 @@ cv.addEventListener('pointermove', e => {
   if (S.balls.length) { let [x, y] = toData(e.offsetX, e.offsetY); if (S.yDown) y = -y; $('#stCursor').textContent = `x ${fmtN(x)}  y ${fmtN(y)}`; }
 });
 cv.addEventListener('pointerup', e => {
-  const wasDrag = drag && drag.moved; drag = null; cv.classList.remove('dragging');
-  if (wasDrag) return;
+  if (!drag) return;
+  const { moved } = drag, box = S.box, add = e.ctrlKey || e.metaKey || e.shiftKey;
+  drag = null; S.box = null; cv.classList.remove('dragging');
+  if (moved && S.mode === 'move') return;
+  if (moved) {
+    const [x0, y0, x1, y1] = box, between = (v, a, b) => v >= Math.min(a, b) && v <= Math.max(a, b);
+    const inside = S.balls.filter(b => { const [sx, sy] = toScreen(b.x, b.y); return between(sx, x0, x1) && between(sy, y0, y1); });
+    select(add ? [...new Set([...S.sel, ...inside])] : inside);
+    return;
+  }
   const b = hit(e.offsetX, e.offsetY);
-  if (b) openPop(b); else { hidePop(); S.selBank = null; renderSide(); draw(); }
+  if (b) select(!add ? [b] : S.sel.includes(b) ? S.sel.filter(o => o !== b) : [...S.sel, b]);
+  else if (!add) select([]);
 });
+cv.addEventListener('pointercancel', () => { drag = null; S.box = null; cv.classList.remove('dragging'); draw(); });
 cv.addEventListener('pointerleave', () => { if (!drag) { S.hover = null; hideTip(); draw(); } });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
-  if (!S.balls.length) return;
-  const f = Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
-  const k = Math.max(0.05, Math.min(200, f));
-  const mx = e.offsetX - W / 2, my = e.offsetY - H / 2;
-  S.panX = mx - (mx - S.panX) * k; S.panY = my - (my - S.panY) * k; S.scale *= k;
-  if (S.popBall) placePop();
-  draw();
+  zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e.offsetX, e.offsetY);
 }, { passive: false });
+function zoom(f, x = W / 2, y = H / 2) {
+  if (!S.balls.length) return;
+  const k = Math.max(0.05, Math.min(200, f)), mx = x - W / 2, my = y - H / 2;
+  S.panX = mx - (mx - S.panX) * k; S.panY = my - (my - S.panY) * k; S.scale *= k;
+  draw();
+}
 
 const fmtN = v => (Math.round(v * 1000) / 1000).toString();
 
@@ -627,85 +652,106 @@ function altHtml(b) {
 }
 function hideTip() { $('#tip').style.display = 'none'; }
 
-/* ---------------- ball popover: name, alt, voltage (read-only), net ---------------- */
+/* ---------------- selected balls: the one place to edit nets and voltages ---------------- */
 $('#voltPresets').innerHTML = PRESETS.map(v => `<option value="${v}">`).join('');
-function openPop(b, focus = true) {
-  commitNet();
+function select(balls, focus = true) {
+  commitTyped();
   hideTip();
-  S.popBall = b;
-  S.selBank = b.bank !== '' ? b.bank : null;
-  $('#popPin').textContent = b.pin || '(no pin)';
-  $('#popBank').textContent = b.bank !== '' ? 'Bank ' + b.bank : 'No bank';
-  renderPopInfo();
-  $('#popNet').value = netOf(b);
-  renderPopNet();
-  $('#pop').style.display = 'block';
-  placePop();
-  renderSide();
-  scrollBankIntoView();
-  draw();
-  if (focus) setTimeout(() => $('#popNet').focus(), 0);
+  S.sel = balls;
+  S.selNet = null;
+  S.selBank = commonBank();                                  // highlight the bank whose voltage can be set
+  renderSel(); renderSide(); scrollBankIntoView(); draw();
+  if (balls.length && focus) $('#netInput').focus();
 }
-function renderPopInfo() {
-  const b = S.popBall; if (!b) return;
-  const muted = t => `<span style="color:#8a93a3">${t}</span>`;
-  const v = voltOf(b.bank);
-  const volt = v ? `<span class="nm">${esc(fmtV(v))}</span>`
-    : muted(b.bank !== '' ? 'unset (set it in the Banks panel)' : 'no bank');
-  $('#popInfo').innerHTML = `<tr><td>Name</td><td class="nm">${b.name ? esc(b.name) : muted('—')}</td></tr>` +
-    `<tr><td>Alt</td><td>${altHtml(b) || muted('—')}</td></tr>` +
-    `<tr><td>Voltage</td><td>${volt}</td></tr>`;
+// the bank of the selected balls, if they are all in the same one
+function commonBank() {
+  const bank = S.sel.length ? S.sel[0].bank : '';
+  return bank !== '' && S.sel.every(b => b.bank === bank) ? bank : null;
 }
-/* ---------------- nets ---------------- */
-function netOf(b) { return Object.prototype.hasOwnProperty.call(S.nets, b.sheetRow) ? S.nets[b.sheetRow] : b.fileNet; }
-function netUsers(net) { return net ? S.balls.filter(b => netOf(b) === net) : []; }
-function setNet(b, net) {
-  net = String(net ?? '').trim();
-  if (net === b.fileNet) delete S.nets[b.sheetRow]; else S.nets[b.sheetRow] = net;
-  updateDirty(); renderSide(); draw();
-  if (S.popBall === b) renderPopNet();
-}
-// Saves what is typed in the popover. Called whenever the popover is left, so only Escape discards it.
-function commitNet() {
-  const b = S.popBall, v = $('#popNet').value.trim();
-  if (b && v !== netOf(b)) setNet(b, v);
-}
-function cancelPop() { if (S.popBall) $('#popNet').value = netOf(S.popBall); hidePop(); }
-function renderPopNet() {
-  const b = S.popBall; if (!b) return;
-  const cur = netOf(b);
-  // suggest nets already used elsewhere
-  const names = new Set(); for (const o of S.balls) { const n = netOf(o); if (n) names.add(n); }
+const pinList = balls => balls.slice(0, 12).map(b => b.pin || '#' + b.rowNo).join(', ') + (balls.length > 12 ? ', …' : '');
+function renderSel() {
+  const { sel } = S, one = sel.length === 1 ? sel[0] : null;
+  $('#selCount').textContent = sel.length > 1 ? `(${sel.length} balls)` : '';
+  $('#selEmpty').hidden = sel.length > 0; $('#selBody').hidden = !sel.length;
+  if (!sel.length) return;
+  const banks = [...new Set(sel.map(b => b.bank))], bank = commonBank();
+  const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`, nm = t => t ? `<span class="nm">${esc(t)}</span>` : '—';
+  $('#selInfo').innerHTML = row(one ? 'Pin' : 'Pins', nm(pinList(sel))) +
+    (one ? row('Name', nm(one.name)) + row('Alt', altHtml(one) || '—') : '') +
+    row(banks.length > 1 ? 'Banks' : 'Bank', nm(banks.map(b => b || '(none)').join(', ')));
+
+  const nets = new Set(sel.map(netOf));
+  if (!typed.net) $('#netInput').value = nets.size === 1 ? [...nets][0] : '';
+  $('#netInput').placeholder = nets.size > 1 ? 'Different nets' : 'Net name';
+  const names = new Set(S.balls.map(netOf).filter(Boolean));  // suggest nets already used
   $('#netNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
-  if (document.activeElement !== $('#popNet')) $('#popNet').value = cur;
-  const others = netUsers(cur).filter(o => o !== b);
-  $('#popNetMsg').textContent = others.length
-    ? `Net ${cur} is also on ${others.length > 6 ? others.length + ' other balls' : others.map(o => o.pin).join(', ')}` : '';
-}
-$('#popNet').addEventListener('keydown', e => {
-  if (e.key === 'Enter') { setNet(S.popBall, e.target.value); e.target.blur(); }
-  if (e.key === 'Escape') { cancelPop(); S.selBank = null; renderSide(); draw(); }
-  e.stopPropagation();
-});
-$('#popNetApply').onclick = () => setNet(S.popBall, $('#popNet').value);
-$('#popNetClear').onclick = () => { $('#popNet').value = ''; setNet(S.popBall, ''); };
+  const net = nets.size === 1 ? [...nets][0] : '', others = net ? S.balls.filter(b => netOf(b) === net && !sel.includes(b)) : [];
+  $('#netMsg').textContent = others.length ? `Also on ${pinList(others)}` : '';
 
-function placePop() {
-  const p = $('#pop'), [sx, sy] = toScreen(S.popBall.x, S.popBall.y);
-  const pw = p.offsetWidth, ph = p.offsetHeight, off = S.popBall.r * S.scale + 12;
-  let x = sx + off, y = sy - ph / 2;
-  if (x + pw > W - 8) x = sx - off - pw;
-  x = Math.max(8, Math.min(W - pw - 8, x)); y = Math.max(8, Math.min(H - ph - 8, y));
-  p.style.left = x + 'px'; p.style.top = y + 'px';
+  $('#voltInput').disabled = bank === null;
+  if (!typed.volt) $('#voltInput').value = bank === null ? '' : voltOf(bank);
+  $('#voltMsg').textContent = bank !== null ? `Applies to all ${S.bankIdx.get(bank).count} balls of bank ${bank}`
+    : banks.length > 1 ? 'The balls are in different banks: set each voltage under Banks' : 'These balls have no bank';
 }
-function hidePop() { commitNet(); $('#pop').style.display = 'none'; S.popBall = null; }
-$('#popClose').onclick = () => { hidePop(); S.selBank = null; renderSide(); draw(); };
 
+// What is typed is applied by Enter, Set or going on to something else; only Escape discards it.
+const typed = { net: false, volt: false };
+function commitTyped() {
+  const { net, volt } = typed, bank = commonBank(), n = $('#netInput').value.trim(), v = $('#voltInput').value;
+  typed.net = typed.volt = false;
+  // an empty field over different nets says nothing: only Clear empties them
+  if (net && S.sel.length && (n || S.sel.length === 1)) setNet(S.sel, n);
+  if (volt && bank !== null) setVolt(bank, v);
+}
+function discardTyped() { typed.net = typed.volt = false; renderSel(); }
+for (const [id, k] of [['#netInput', 'net'], ['#voltInput', 'volt']]) {
+  $(id).addEventListener('input', () => { typed[k] = true; });
+  $(id).addEventListener('keydown', e => {
+    if (e.key === 'Enter') { commitTyped(); renderSel(); e.target.blur(); }
+    if (e.key === 'Escape') { discardTyped(); e.target.blur(); }
+    if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
+  });
+  $(id).addEventListener('blur', e => { if (e.relatedTarget && e.relatedTarget.id !== 'netClear') { commitTyped(); renderSel(); } });
+}
+$('#netApply').onclick = () => { if ($('#netInput').value.trim()) typed.net = true; commitTyped(); renderSel(); };
+$('#netClear').onclick = () => { typed.net = false; setNet(S.sel, ''); };
+$('#selNone').onclick = () => select([]);
+
+/* ---------------- nets and voltages: changes, undo ---------------- */
+function netOf(b) { return Object.prototype.hasOwnProperty.call(S.nets, b.sheetRow) ? S.nets[b.sheetRow] : b.fileNet; }
+function putNet(b, net) { if (net === b.fileNet) delete S.nets[b.sheetRow]; else S.nets[b.sheetRow] = net; }
+function putVolt(bank, v) { if (v === (S.fileVolts[bank] || '')) delete S.volts[bank]; else S.volts[bank] = v; }
+function setNet(balls, net) {
+  net = String(net ?? '').trim();
+  const nets = [].concat(balls).filter(b => netOf(b) !== net).map(b => ({ row: b.sheetRow, from: netOf(b), to: net }));
+  const what = nets.length === 1 ? 'the net of 1 ball' : `the net of ${nets.length} balls`;
+  if (nets.length) change({ nets, volts: [], what });
+}
 function setVolt(bank, v) {
   v = normV(v);
-  if (v === (S.fileVolts[bank] || '')) delete S.volts[bank]; else S.volts[bank] = v;
-  updateDirty(); renderSide(); renderPopInfo(); draw();
+  if (v !== voltOf(bank)) change({ nets: [], volts: [{ bank, from: voltOf(bank), to: v }], what: `the voltage of bank ${bank}` });
 }
+// Undo steps hold values, not differences to the file, so they stay valid when the file is saved.
+const steps = { undo: [], redo: [] };
+function change(step) { steps.undo.push(step); steps.redo = []; applyStep(step, 'to'); }
+function applyStep({ nets, volts }, side) {
+  const byRow = new Map(S.balls.map(b => [b.sheetRow, b]));
+  for (const n of nets) if (byRow.has(n.row)) putNet(byRow.get(n.row), n[side]);
+  for (const v of volts) putVolt(v.bank, v[side]);
+  renderSel(); renderSide(); updateDirty(); draw();
+}
+function undo() { commitTyped(); const s = steps.undo.pop(); if (s) { steps.redo.push(s); applyStep(s, 'from'); } }
+function redo() { commitTyped(); const s = steps.redo.pop(); if (s) { steps.undo.push(s); applyStep(s, 'to'); } }
+function clearHistory() { steps.undo = []; steps.redo = []; updateHistory(); }
+function updateHistory() {
+  for (const [k, name, keys] of [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Y']]) {
+    const s = steps[k].at(-1);
+    $('#' + k).disabled = !s;
+    $('#' + k).title = s ? `${name} the change to ${s.what} (${keys})` : `Nothing to ${k}`;
+  }
+}
+$('#undo').onclick = undo;
+$('#redo').onclick = redo;
 
 /* ---------------- side panel ---------------- */
 function renderSide() {
@@ -740,19 +786,21 @@ function renderSide() {
     return `<div class="vrow${S.selNet === n ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
       <span class="v" title="${esc(n)}" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
       <span class="b">${pins.length > 12 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
-  }).join('') || '<div class="hint">Click a ball to set its net.</div>';
+  }).join('') || '<div class="hint">No nets yet.</div>';
 }
 $('#netlist').addEventListener('click', e => {
   const n = e.target.closest('.vrow')?.dataset.n; if (n == null) return;
-  S.selNet = S.selNet === n ? null : n; S.selBank = null;
-  hidePop(); renderSide(); draw();
+  const on = S.selNet !== n;
+  select([]);
+  S.selNet = on ? n : null; renderSide(); draw();
 });
 $('#banks').addEventListener('click', e => {
   if (e.target.tagName === 'INPUT') return;
   const row = e.target.closest('.bank'); if (!row) return;
   const b = row.dataset.b;
-  S.selBank = S.selBank === b ? null : b;
-  hidePop(); renderSide(); draw();
+  const on = S.selBank !== b;
+  select([]);
+  S.selBank = on ? b : null; renderSide(); draw();
 });
 $('#banks').addEventListener('change', e => {
   const b = e.target.dataset.b; if (b == null) return;
@@ -801,6 +849,7 @@ function updateDirty() {
   const n = pendingCount();
   $('#fname').innerHTML = S.fileName ? esc(S.fileName) +
     (n ? ` <span class="warn">· ${n} change${n > 1 ? 's' : ''} not ${canSave() ? 'saved' : 'exported'}</span>` : '') : '';
+  updateHistory();
   $('#fname').title = S.file ? S.file.path : '';
   $('#export').classList.toggle('primary', n > 0 && !canSave());
   $('#save').classList.toggle('primary', n > 0 && canSave());
@@ -809,10 +858,10 @@ function updateDirty() {
 // Whether the file can be changed in place (desktop app; .xls and .ods can only be exported)
 const canSave = () => !!(S.file && S.source);
 function confirmDiscard() {
-  commitNet();
+  commitTyped();
   return !pendingCount() || confirm(`${S.fileName} has ${pendingCount()} change(s) that were not ${canSave() ? 'saved' : 'exported'}. Discard them?`);
 }
-window.addEventListener('beforeunload', e => { commitNet(); if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { commitTyped(); if (pendingCount()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------------- export: a copy of the file with Net and Voltage filled in ---------------- */
 const BOOK_TYPES = { xlsx: 'xlsx', xlsm: 'xlsm', xlsb: 'xlsb', xls: 'biff8', ods: 'ods' };
@@ -823,8 +872,9 @@ function collectEdits() {
   const ws = S.wb.Sheets[S.sheet], U = XLSX.utils;
   const range = U.decode_range(ws['!ref'] || 'A1'), last = range.e.c;
   let next = last + 1;                                       // new columns go after the last used one
-  const netCol = S.map.net >= 0 ? S.map.net + S.origin.c : next++;
-  const voltCol = S.map.volt >= 0 ? S.map.volt + S.origin.c : next++;
+  // a missing column (-1) is only added when there is something to put into it
+  const netCol = S.map.net >= 0 ? S.map.net + S.origin.c : S.balls.some(netOf) ? next++ : -1;
+  const voltCol = S.map.volt >= 0 ? S.map.volt + S.origin.c : S.banks.some(voltOf) ? next++ : -1;
   const edits = [];
   const at = (r, c) => ws[U.encode_cell({ r, c })];
   // unchanged cells are left alone, with any formula and way of writing it ("1.80", "1.8 V")
@@ -835,12 +885,12 @@ function collectEdits() {
   };
   if (S.headerRow > 0) {
     const hr = S.origin.r + S.headerRow - 1;
-    if (S.map.net < 0) put(hr, netCol, 'Net');
-    if (S.map.volt < 0) put(hr, voltCol, 'Voltage');
+    if (S.map.net < 0 && netCol >= 0) put(hr, netCol, 'Net');
+    if (S.map.volt < 0 && voltCol >= 0) put(hr, voltCol, 'Voltage');
   }
   for (const b of S.balls) {
-    put(b.sheetRow, netCol, netOf(b));
-    if (b.bank === '') continue;                              // no bank: leave its voltage cell as it is
+    if (netCol >= 0) put(b.sheetRow, netCol, netOf(b));
+    if (voltCol < 0 || b.bank === '') continue;                              // no bank: leave its voltage cell as it is
     const v = voltOf(b.bank);
     put(b.sheetRow, voltCol, v !== '' && isFinite(Number(v)) ? Number(v) : v, normV);
   }
@@ -866,7 +916,7 @@ function sheetFormulas() {
 
 // The file with the current nets and voltages in it. Changes nothing yet, see finishExport().
 function buildFile() {
-  commitNet();
+  commitTyped();
   const cols = collectEdits(), src = S.source;
   const built = { cols, nets: { ...S.nets }, volts: { ...S.volts }, wb: S.wb, sheet: S.sheet };
   if (src?.bytes) {
@@ -891,13 +941,13 @@ function finishExport({ cols, source, nets, volts, wb, sheet }) {
   applyEdits(wb.Sheets[sheet], cols);
   S.source = source;
   if (S.sheet !== sheet) return;
-  commitNet();
+  commitTyped();
   // keep what was changed while the file was being written
   const newer = (now, then) => Object.fromEntries(Object.entries(now).filter(([k, v]) => then[k] !== v));
   S.nets = newer(S.nets, nets); S.volts = newer(S.volts, volts);
   S.rows = sheetRows(S.sheet);
   // (a column in which nothing was written, not even a header, doesn't exist)
-  const width = Math.max(0, ...S.rows.map(r => r.length)), col = c => c - S.origin.c < width ? c - S.origin.c : -1;
+  const width = Math.max(0, ...S.rows.map(r => r.length)), col = c => c >= 0 && c - S.origin.c < width ? c - S.origin.c : -1;
   S.map = { ...S.map, net: col(cols.netCol), volt: col(cols.voltCol) };
   refreshMapping(); rebuild(false);
 }
@@ -932,9 +982,10 @@ $('#sheet').onchange = e => { if (confirmDiscard()) selectSheet(e.target.value);
 // Changes the header row or a column. Nets follow their sheet row and voltages their bank; if a change
 // leaves some without a place to go, ask first and undo the change on "Cancel".
 function remap(headerRow, map, fit) {
-  commitNet();
+  commitTyped();
   const prev = { headerRow: S.headerRow, map: S.map };
   const bankChanged = map.bank !== S.map.bank;
+  const others = ['x', 'y', 'bank', 'net', 'volt'].some(k => map[k] !== S.map[k]) || headerRow !== S.headerRow;
   S.headerRow = headerRow; S.map = map;
   rebuild(fit);
   const rows = new Set(S.balls.map(b => String(b.sheetRow)));
@@ -945,9 +996,10 @@ function remap(headerRow, map, fit) {
     if (confirm(`${n} change(s) not saved yet don't fit the new columns or header row. Discard them?`)) {
       for (const r of lostNets) delete S.nets[r];
       for (const b of lostVolts) delete S.volts[b];
-    } else Object.assign(S, prev);
+    } else { Object.assign(S, prev); rebuild(fit); refreshMapping(); return; }
     rebuild(fit);
   }
+  if (others) clearHistory();                                // the steps may not fit the new columns
   refreshMapping();
 }
 $('#headerRow').onchange = e => {
@@ -965,8 +1017,18 @@ $('#srcConv').onchange = e => {
 };
 $('#vTop').onclick = () => { S.dispSide = 'top'; viewChanged(); };
 $('#vBottom').onclick = () => { S.dispSide = 'bottom'; viewChanged(); };
-$('#rotSeg').onclick = e => { if (e.target.dataset.rot) { S.rot = +e.target.dataset.rot; viewChanged(); } };
+$('#rotL').onclick = () => rotate(-90);
+$('#rotR').onclick = () => rotate(90);
+$('#zoomIn').onclick = () => zoom(1.3);
+$('#zoomOut').onclick = () => zoom(1 / 1.3);
 $('#fit').onclick = fitView;
+function setMode(mode) {
+  S.mode = mode;
+  $('#mSelect').classList.toggle('on', mode === 'select'); $('#mMove').classList.toggle('on', mode === 'move');
+  cv.classList.toggle('move', mode === 'move');
+}
+$('#mSelect').onclick = () => setMode('select');
+$('#mMove').onclick = () => setMode('move');
 $('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
 // id -> label; each id needs a <script id="demo-ID" data-src="demo_ID.csv"> tag in index.html
 const DEMOS = [
@@ -989,9 +1051,7 @@ function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
   $('#vTop').classList.toggle('on', S.dispSide === 'top');
   $('#vBottom').classList.toggle('on', S.dispSide === 'bottom');
-  $('#rotSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.rot === S.rot));
   fitView();
-  if (S.popBall) placePop();
 }
 
 $('#find').addEventListener('keydown', e => {
@@ -1017,7 +1077,7 @@ $('#find').addEventListener('keydown', e => {
   S.scale = Math.max(S.scale, 26 / b.r);
   const [sx, sy] = toScreen(b.x, b.y);
   S.panX += W / 2 - sx; S.panY += H / 2 - sy;
-  openPop(b, false);
+  select([b], false);
 });
 $('#find').addEventListener('search', e => { if (!e.target.value) clearFind(); });
 function clearFind() { S.found = []; S.findQ = ''; $('#findMsg').textContent = ''; draw(); }
@@ -1029,7 +1089,16 @@ document.addEventListener('keydown', e => {
   else if (k === 'b') { S.dispSide = S.dispSide === 'top' ? 'bottom' : 'top'; viewChanged(); }
   else if (k === 'f') fitView();
   else if (e.key === '/') { e.preventDefault(); $('#find').focus(); $('#find').select(); }
-  else if (e.key === 'Escape') { cancelPop(); S.selBank = null; S.selNet = null; $('#find').value = ''; clearFind(); renderSide(); }
+  else if (e.key === 'Escape') { discardTyped(); select([]); $('#find').value = ''; clearFind(); }
+});
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase(), t = e.target;
+  if (k !== 'z' && k !== 'y') return;
+  // while something is being typed, undo works on the text
+  if (typed.net || typed.volt || t.id === 'find' || (t.dataset?.b != null && t.value !== voltOf(t.dataset.b))) return;
+  e.preventDefault();
+  k === 'y' || e.shiftKey ? redo() : undo();
 });
 
 // drag & drop anywhere
@@ -1066,6 +1135,7 @@ function showError(msg) {
 }
 window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
 
+setMode('select'); updateHistory();
 viewChanged();
 resize();
 if (typeof XLSX === 'undefined') {

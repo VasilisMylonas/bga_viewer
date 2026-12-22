@@ -67,13 +67,15 @@ reading the demo CSVs from a local page); use the built file for that.
 - CSV/TSV or Excel input; choose the sheet, header row and columns: X, Y, Pin, Bank, and optional
   Name (pin name), Alt (comma-separated alt names), Net and Voltage. Name and Alt are shown as they are in the file.
 - Each ball has a **voltage**, which comes from its bank, and its own **net**.
-  - Set bank voltages in the Banks panel on the right.
-  - Click a ball to see its name, alt names and voltage, and to set its net.
-    A typed net is saved when you leave the ball; Esc discards it.
+  - Click a ball, or drag a box around several (Ctrl+click adds or removes one), and set their net and their
+    bank's voltage in the panel on the right. What you typed is applied when you go on; Esc discards it.
+  - All bank voltages are also listed under Banks. A bank has one voltage: if the file has different ones,
+    a warning is shown and saving writes the most common one to all its balls.
+  - Undo and redo.
 - **Stateless** (in the browser): nothing is stored in the browser. The file is the only state:
   - Opening reads nets from the Net column and bank voltages from the Voltage column (if present).
   - **Export** downloads a copy (`<name>_export.<ext>`, same format and separator) with Net and Voltage filled in,
-    adding those columns if missing. In `.xlsx` and `.xlsm` files only the edited cells change;
+    adding each column if it is missing and you entered something for it. In `.xlsx` and `.xlsm` files only the edited cells change;
     formatting, charts, images, macros and other sheets stay as they are, and so do the encoding,
     quoting and line endings of text files. `.xls` and `.ods` files keep
     all sheets, rows, columns and formulas, but lose their formatting, charts and images (SheetJS

@@ -27,7 +27,7 @@ if (Desktop) {
   // what is typed but not yet entered; a reload would wipe it
   function typing() {
     const a = document.activeElement;
-    return (S.popBall && $('#popNet').value.trim() !== netOf(S.popBall)) ||
+    return typed.net || typed.volt ||
       (a?.dataset?.b != null && a.value !== voltOf(a.dataset.b));
   }
   async function reload() {
@@ -65,7 +65,7 @@ if (Desktop) {
 
   async function save() {
     if (busy || !canSave()) return;
-    commitNet();
+    commitTyped();
     if (document.activeElement?.dataset?.b != null) document.activeElement.blur();   // enters a typed voltage
     if (!pendingCount()) return;
     busy = true;

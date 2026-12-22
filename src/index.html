@@ -28,8 +28,8 @@
     <label class="row">Bank <select id="mapBank"></select></label>
     <label class="row">Name <select id="mapName"></select></label>
     <label class="row" title="Comma-separated list of alternate names">Alt <select id="mapAlt"></select></label>
-    <label class="row" title="Per-ball net. Export adds a Net column if there is none.">Net <select id="mapNet"></select></label>
-    <label class="row" title="Per-bank voltage, repeated on every ball. Export adds a Voltage column if there is none.">Voltage <select id="mapVolt"></select></label>
+    <label class="row" title="Per-ball net. If there is no such column, one is added when you set a net.">Net <select id="mapNet"></select></label>
+    <label class="row" title="Per-bank voltage, repeated on every ball. If there is no such column, one is added when you set a voltage.">Voltage <select id="mapVolt"></select></label>
     <div id="srcMsg" class="hint"></div>
   </div>
 
@@ -41,17 +41,6 @@
     <option value="bottom-down">Bottom · Y down</option>
   </select></label>
   <div class="hint" style="margin:2px 0 4px">Check that the A1 corner ◤ and the +X/+Y arrows match the datasheet.</div>
-  <div class="hint" style="margin-top:8px">Show as</div>
-  <div class="seg" style="margin:6px 0">
-    <button id="vTop">Top view</button><button id="vBottom">Bottom view</button>
-  </div>
-  <div class="seg" style="margin:6px 0" id="rotSeg">
-    <button data-rot="0">0°</button><button data-rot="90">90°</button>
-    <button data-rot="180">180°</button><button data-rot="270">270°</button>
-  </div>
-  <div class="btns">
-    <button id="fit" title="Fit to window (F)">Fit</button>
-  </div>
 
   <h2>Display</h2>
   <label class="row">Color by <select id="colorMode">
@@ -68,15 +57,23 @@
     images, stays as it is; .xls and .ods files lose their formatting.
     The original file is never changed.</div>
 
-  <h2>Keys</h2>
+  <h2>Shortcuts</h2>
   <div class="hint">
-    <kbd>R</kbd>/<kbd>⇧R</kbd> rotate · <kbd>B</kbd> top/bottom · <kbd>F</kbd> fit<br>
-    <kbd>/</kbd> find · <kbd>Esc</kbd> deselect<br>
-    Wheel zoom · drag pan · click a ball to set its net · set bank voltages in the Banks panel
+    Wheel zoom · <kbd>Ctrl</kbd>+click add or remove a ball<br>
+    <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> undo, redo · <kbd>/</kbd> find · <kbd>Esc</kbd> deselect<br>
+    <kbd>R</kbd> / <kbd>⇧R</kbd> rotate · <kbd>B</kbd> top/bottom · <kbd>F</kbd> fit
   </div>
 </aside>
 
 <main id="main">
+  <div id="toolbar">
+    <div class="seg"><button id="mSelect" title="Dragging draws a box around balls to select them">Select</button><button id="mMove" title="Dragging moves the view">Move view</button></div>
+    <div class="grp"><button id="undo">Undo</button><button id="redo">Redo</button></div>
+    <div class="grp"><button id="zoomOut" title="Zoom out">−</button><button id="zoomIn" title="Zoom in">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
+    <div class="grp"><button id="rotL" title="Rotate 90° to the left (Shift+R)">⟲ Rotate</button><button id="rotR" title="Rotate 90° to the right (R)">⟳ Rotate</button></div>
+    <div class="seg"><button id="vTop" title="View from the top (B)">Top view</button><button id="vBottom" title="View from the bottom (B)">Bottom view</button></div>
+  </div>
+  <div id="stage">
   <canvas id="cv"></canvas>
   <canvas id="compass" width="90" height="90"></canvas>
   <div id="viewBadge">TOP VIEW</div>
@@ -87,26 +84,33 @@
   </div>
   <div id="notice" hidden><span id="noticeText"></span> <button id="noticeReload" hidden>Reload</button></div>
   <div id="tip"></div>
-  <div id="pop">
-    <div class="head"><b id="popPin"></b><span id="popBank"></span><button class="x" id="popClose">×</button></div>
-    <table class="info" id="popInfo"></table>
-    <h3>Net</h3>
-    <div class="set">
-      <input type="text" id="popNet" placeholder="Net name" list="netNames" autocomplete="off">
-      <datalist id="netNames"></datalist>
-      <button class="primary" id="popNetApply">Set</button>
-      <button id="popNetClear" title="Clear net">Clear</button>
-    </div>
-    <div id="popNetMsg"></div>
   </div>
 </main>
 
 <aside class="right">
-  <h2 style="margin-top:4px">Banks <span id="bankCount"></span></h2>
+  <div id="selBox">
+    <h2 style="margin-top:4px">Selected <span id="selCount"></span></h2>
+    <div class="hint" id="selEmpty">Click a ball, or drag a box around several, to set their net and voltage here.</div>
+    <div id="selBody" hidden>
+      <table class="info" id="selInfo"></table>
+      <label for="netInput">Net</label>
+      <div class="set">
+        <input type="text" id="netInput" placeholder="Net name" list="netNames" autocomplete="off">
+        <button class="primary" id="netApply">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button>
+      </div>
+      <datalist id="netNames"></datalist>
+      <div class="hint" id="netMsg"></div>
+      <label for="voltInput">Voltage</label>
+      <div class="set"><input type="text" id="voltInput" placeholder="— V" list="voltPresets" autocomplete="off"></div>
+      <div class="hint" id="voltMsg"></div>
+      <button id="selNone">Deselect</button>
+    </div>
+  </div>
+  <h2>Banks <span id="bankCount"></span></h2>
   <div class="banks" id="banks"><div class="hint">No data loaded.</div></div>
   <datalist id="voltPresets"></datalist>
   <h2>Nets <span id="netCount"></span></h2>
-  <div class="vlist" id="netlist"><div class="hint">Click a ball to set its net.</div></div>
+  <div class="vlist" id="netlist"><div class="hint">No nets yet.</div></div>
 </aside>
 
 <footer>
