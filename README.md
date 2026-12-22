@@ -25,6 +25,7 @@ src/
   index.html               page markup; links the files below
   style.css
   app.js                   the application
+  xlsx_patch.js            edits single cells inside an .xlsx file, keeping everything else
   demo_*.csv               demo packages (BGA, VBGA, irregular, staggered, rectangular,
                            two-die SiP, WLCSP, large, messy data); listed in DEMOS in app.js
   vendor/xlsx.full.min.js  SheetJS (Apache-2.0, see vendor/xlsx.LICENSE)
@@ -50,8 +51,10 @@ reading the demo CSVs from a local page); use the built file for that.
 - **Stateless:** nothing is stored in the browser. The file is the only state:
   - Opening reads nets from the Net column and bank voltages from the Voltage column (if present).
   - **Export** downloads a copy (`<name>_export.<ext>`, same format and separator) with Net and Voltage filled in,
-    adding those columns if missing. All sheets, rows, columns and formulas are kept; cell formatting,
-    charts and images are not (SheetJS limitation). The original file is never changed.
+    adding those columns if missing. In `.xlsx` and `.xlsm` files only the edited cells change;
+    formatting, charts, images, macros and other sheets stay as they are. `.xls` and `.ods` files keep
+    all sheets, rows, columns and formulas, but lose their formatting, charts and images (SheetJS
+    limitation). The original file is never changed.
   - Changes not yet exported are counted next to the file name; closing the page or opening
     another file asks first.
 - Orientation: say how the file is drawn (top/bottom view, Y up/down), then view as top or

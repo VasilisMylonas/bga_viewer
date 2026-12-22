@@ -9,7 +9,8 @@ const UNSET = '#3a404c';
 const JEDEC = 'ABCDEFGHJKLMNPRTUVWY';   // JEDEC row letters (no I O Q S X Z)
 
 const S = {
-  wb: null, fileName: '', textSep: ',', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
+  wb: null, bytes: null,                        // bytes: the .xlsx/.xlsm file, edited in place on export
+  fileName: '', textSep: ',', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
   origin: { r: 0, c: 0 },                       // sheet cell of rows[0][0]
   map: { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 }, yDown: false,
   balls: [], banks: [], bankIdx: new Map(), selNet: null,
@@ -26,16 +27,17 @@ const isTextName = name => /\.(csv|tsv|txt)$/i.test(name);
 async function loadFile(file) {
   if (!confirmDiscard()) return;
   try {
-    let wb;
+    let wb, bytes = null;
     if (isTextName(file.name)) {
       const text = await file.text();
       S.textSep = detectSep(text, /\.tsv$/i.test(file.name) ? '\t' : ',');
       wb = XLSX.read(text, { type: 'string', raw: true, FS: S.textSep });
     } else {
       // cellNF/cellStyles keep number formats and column widths; bookVBA keeps macros in .xlsm
-      wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
+      bytes = new Uint8Array(await file.arrayBuffer());
+      wb = XLSX.read(bytes, { type: 'array', cellNF: true, cellStyles: true, bookVBA: true });
     }
-    openWorkbook(wb, file.name, true);
+    openWorkbook(wb, file.name, true, bytes);
   } catch (e) { alert('Could not read file: ' + e.message); }
 }
 
@@ -63,10 +65,11 @@ function detectSep(text, fallback) {
   return best;
 }
 
-function openWorkbook(wb, name, confirmed = false) {
+function openWorkbook(wb, name, confirmed = false, bytes = null) {
   if (!confirmed && !confirmDiscard()) return;
   if (!confirmed) S.textSep = ',';
   S.wb = wb; S.fileName = name;
+  S.bytes = bytes && /\.xls[xm]$/i.test(name) && XlsxPatch.isZip(bytes) ? bytes : null;
   $('#sourceBox').hidden = false;
   const sel = $('#sheet');
   sel.innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join('');
@@ -794,19 +797,20 @@ window.addEventListener('beforeunload', e => { commitNet(); if (pendingCount()) 
 const BOOK_TYPES = { xlsx: 'xlsx', xlsm: 'xlsm', xlsb: 'xlsb', xls: 'biff8', ods: 'ods' };
 const extOf = name => (/\.([^.]+)$/.exec(name) || [, ''])[1].toLowerCase();
 
-// Puts the current nets and voltages into S.wb (in memory). Returns the Net/Voltage column indices.
-function writeIntoSheet() {
+// The cells that have to change to hold the current nets and voltages, and the Net/Voltage columns.
+function collectEdits() {
   const ws = S.wb.Sheets[S.sheet], U = XLSX.utils;
-  const range = U.decode_range(ws['!ref'] || 'A1');
-  let next = range.e.c + 1;                                  // new columns go after the last used one
+  const range = U.decode_range(ws['!ref'] || 'A1'), last = range.e.c;
+  let next = last + 1;                                       // new columns go after the last used one
   const netCol = S.map.net >= 0 ? S.map.net + S.origin.c : next++;
   const voltCol = S.map.volt >= 0 ? S.map.volt + S.origin.c : next++;
-  const put = (r, c, v) => {
-    const addr = U.encode_cell({ r, c }), cell = ws[addr];
-    if (cellStr(cell?.v) === cellStr(v)) return;              // unchanged: leave the cell (and any formula) alone
-    if (v === '' || v == null) { delete ws[addr]; return; }
-    const isNum = typeof v === 'number';
-    ws[addr] = { t: isNum ? 'n' : 's', v, ...(cell?.z ? { z: cell.z } : {}) };
+  const edits = [];
+  const at = (r, c) => ws[U.encode_cell({ r, c })];
+  // unchanged cells are left alone, with any formula and way of writing it ("1.80", "1.8 V")
+  const put = (r, c, v, norm = cellStr) => {
+    if (norm(at(r, c)?.v) === norm(v)) return;
+    // a cell in a new column looks like the last one in its row, unless that has a number or date format
+    edits.push({ r, c, v, like: c > last && at(r, last)?.t !== 'n' && at(r, last)?.t !== 'd' ? last : -1 });
   };
   if (S.headerRow > 0) {
     const hr = S.origin.r + S.headerRow - 1;
@@ -817,11 +821,26 @@ function writeIntoSheet() {
     put(b.sheetRow, netCol, netOf(b));
     if (b.bank === '') continue;                              // no bank: leave its voltage cell as it is
     const v = voltOf(b.bank);
-    put(b.sheetRow, voltCol, v !== '' && isFinite(Number(v)) ? Number(v) : v);
+    put(b.sheetRow, voltCol, v !== '' && isFinite(Number(v)) ? Number(v) : v, normV);
   }
+  return { edits, netCol, voltCol };
+}
+// Puts them into S.wb (in memory).
+function applyEdits({ edits, netCol, voltCol }) {
+  const ws = S.wb.Sheets[S.sheet], U = XLSX.utils;
+  for (const { r, c, v } of edits) {
+    const addr = U.encode_cell({ r, c }), z = ws[addr]?.z;
+    if (v === '') delete ws[addr];
+    else ws[addr] = { t: typeof v === 'number' ? 'n' : 's', v, ...(z ? { z } : {}) };
+  }
+  const range = U.decode_range(ws['!ref'] || 'A1');
   range.e.c = Math.max(range.e.c, netCol, voltCol);
   ws['!ref'] = U.encode_range(range);
-  return { net: netCol - S.origin.c, volt: voltCol - S.origin.c };
+}
+function sheetFormulas() {
+  const out = {}, ws = S.wb.Sheets[S.sheet];
+  for (const a in ws) if (a[0] !== '!' && ws[a].f) out[a] = ws[a].f;
+  return out;
 }
 
 function serialize(name) {
@@ -842,11 +861,21 @@ function exportFile() {
   commitNet();
   try {
     // writes into the in-memory copy of the workbook only; the original file is untouched
-    const cols = writeIntoSheet();
-    download(serialize(exportName()), exportName());
+    const cols = collectEdits();
+    if (S.bytes) {
+      let bytes = null;
+      try { bytes = cols.edits.length ? XlsxPatch.patch(S.bytes, S.sheet, cols.edits, sheetFormulas()) : S.bytes; } catch (e) {
+        if (!confirm(`The formatting of this file can't be kept (${e.message}). Export without formatting?`)) return;
+      }
+      S.bytes = bytes;
+    }
+    applyEdits(cols);
+    download(S.bytes ? new Blob([S.bytes], { type: 'application/octet-stream' }) : serialize(exportName()), exportName());
     // the in-memory sheet now holds the edits: re-read it so nothing is pending
     S.rows = sheetRows(S.sheet);
-    S.map.net = cols.net; S.map.volt = cols.volt;
+    // (a column in which nothing was written, not even a header, doesn't exist)
+    const width = Math.max(0, ...S.rows.map(r => r.length)), col = c => c - S.origin.c < width ? c - S.origin.c : -1;
+    S.map.net = col(cols.netCol); S.map.volt = col(cols.voltCol);
     S.nets = {}; S.volts = {};
     refreshMapping(); rebuild(false);
   } catch (e) { alert('Export failed: ' + e.message); }

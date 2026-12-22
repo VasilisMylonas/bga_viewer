@@ -12,7 +12,7 @@
 
 SRC_DIR := src
 OUT     := dist/bga_viewer.html
-SOURCES := $(SRC_DIR)/index.html $(SRC_DIR)/style.css $(SRC_DIR)/app.js \
+SOURCES := $(SRC_DIR)/index.html $(SRC_DIR)/style.css $(SRC_DIR)/app.js $(SRC_DIR)/xlsx_patch.js \
            $(wildcard $(SRC_DIR)/demo_*.csv) \
            $(SRC_DIR)/vendor/xlsx.full.min.js $(SRC_DIR)/vendor/xlsx.LICENSE
 

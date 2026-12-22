@@ -91,6 +91,92 @@ test('XLSX: edits survive export, other sheets are kept, table may start below r
   assert.deepEqual(got, [['Balls', 'Other'], 'Net', 'N1', 'keep me']);
 });
 
+// zip entries, read independently of the app
+function unzip(buf) {
+  const zlib = require('node:zlib'), out = {};
+  let p = buf.readUInt32LE(buf.length - 6);
+  while (buf.readUInt32LE(p) === 0x02014B50) {
+    const nl = buf.readUInt16LE(p + 28), size = buf.readUInt32LE(p + 20), at = buf.readUInt32LE(p + 42);
+    const start = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28), data = buf.subarray(start, start + size);
+    const raw = buf.readUInt16LE(p + 10) ? zlib.inflateRawSync(data) : data;
+    assert.equal(zlib.crc32(raw), buf.readUInt32LE(p + 16));
+    out[buf.toString('utf8', p + 46, p + 46 + nl)] = raw.toString('latin1');
+    p += 46 + nl + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+  }
+  return out;
+}
+const cellXml = (xml, a) => new RegExp(`<c r="${a}"[^>]*?(/>|>.*?</c>)`).exec(xml)?.[0];
+const styleOf = c => / s="(\d+)"/.exec(c)?.[1];
+
+test('XLSX: only the edited cells change, formatting stays', async () => {
+  const src = fs.readFileSync(path.join(__dirname, 'fixtures/formatted.xlsx'));
+  await open('formatted.xlsx', src);
+  await setNet(0, 'A<&> net');
+  await setNet(1, '');
+  await bankInput('2').fill('3.3'); await page.keyboard.press('Enter');
+  const out = await exportFile(), a = unzip(src), b = unzip(out), SHEET = 'xl/worksheets/sheet1.xml';
+  assert.deepEqual(Object.keys(b), Object.keys(a));
+  assert.deepEqual(Object.keys(a).filter(k => a[k] !== b[k]).sort(), ['xl/workbook.xml', SHEET]);
+  assert.match(b['xl/workbook.xml'], /fullCalcOnLoad="1"/);
+  const edited = ['E4', 'E5', 'F7', 'F8', 'F9'];
+  for (const c of edited) assert.equal(styleOf(cellXml(b[SHEET], c)), styleOf(cellXml(a[SHEET], c)), c);
+  assert.match(cellXml(b[SHEET], 'E4'), /A&lt;&amp;&gt; net/);
+  assert.doesNotMatch(cellXml(b[SHEET], 'E5'), /<v>|<is>/);
+  assert.match(cellXml(b[SHEET], 'F7'), /<v>3.3<\/v>/);
+  const rest = x => edited.reduce((t, c) => t.replace(cellXml(t, c), c), x.replace(/^<\?xml.*?\?>\s*/, '').replace(/\s*\/>/g, '/>'));
+  assert.equal(rest(b[SHEET]), rest(a[SHEET]));
+
+  // a second export builds on the first; exporting without changes gives the same file
+  await setNet(2, 'N2');
+  const again = unzip(await exportFile())[SHEET];
+  assert.match(cellXml(again, 'E4'), /A&lt;&amp;&gt; net/);
+  assert.match(cellXml(again, 'E6'), /N2/);
+  await open('same.xlsx', src);
+  assert.ok((await exportFile()).equals(src));
+});
+
+test('XLSX: new columns take the formatting of the last one', async () => {
+  await open('formatted.xlsx', fs.readFileSync(path.join(__dirname, 'fixtures/formatted.xlsx')));
+  await page.selectOption('#mapNet', '-1');
+  await setNet(0, 'N1');
+  const xml = unzip(await exportFile())['xl/worksheets/sheet1.xml'];
+  for (const r of [3, 4]) assert.equal(styleOf(cellXml(xml, 'I' + r)), styleOf(cellXml(xml, 'H' + r)));
+  assert.match(xml, /<dimension ref="A1:I9"/);
+});
+
+test('XLSX: overwriting a shared formula keeps the others and drops the calculation chain', async () => {
+  const got = await page.evaluate(() => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['x']]), 'S');
+    const z = XLSX.CFB.read(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), { type: 'array' });
+    const enc = s => new TextEncoder().encode(s), dec = p => new TextDecoder().decode(Uint8Array.from(XLSX.CFB.find(z, p).content));
+    const set = (p, s) => { XLSX.CFB.utils.cfb_del(z, p); XLSX.CFB.utils.cfb_add(z, p, enc(s)); };
+    set('/xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+      '<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f><v>2</v></c></row>' +
+      '<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>4</v></c></row>' +
+      '<row r="3"><c><v>3</v></c><c><f t="shared" si="0"/><v>6</v></c></row></sheetData></worksheet>');
+    set('/xl/calcChain.xml', '<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="B1" i="1"/></calcChain>');
+    set('/xl/_rels/workbook.xml.rels', dec('/xl/_rels/workbook.xml.rels').replace('</Relationships>',
+      '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/></Relationships>'));
+    set('/[Content_Types].xml', dec('/[Content_Types].xml').replace('</Types>',
+      '<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/></Types>'));
+    const bytes = Uint8Array.from(XLSX.CFB.write(z, { type: 'array', fileType: 'zip' }));
+    openWorkbook(XLSX.read(bytes, { type: 'array' }), 's.xlsx', true, bytes);
+    return [...XlsxPatch.patch(bytes, 'S', [{ r: 0, c: 1, v: 'N1', like: -1 }], sheetFormulas())];
+  });
+  const z = unzip(Buffer.from(got)), xml = z['xl/worksheets/sheet1.xml'];
+  assert.match(xml, /<f>A2\*2<\/f>.*<f>A3\*2<\/f>/);
+  assert.doesNotMatch(xml, /shared/);
+  assert.equal(z['xl/calcChain.xml'], undefined);
+  assert.doesNotMatch(z['[Content_Types].xml'] + z['xl/_rels/workbook.xml.rels'], /calcChain/);
+});
+
+test('voltages that are already right keep their notation', async () => {
+  await open('a.csv', 'Pin,X,Y,Bank,Voltage\nA1,0,0,1,1.80\nA2,1,0,1,1.8V\nA3,0,1,2,\nA4,1,1,2,\n');
+  await setNet(0, 'N1');
+  assert.deepEqual((await exportText()).slice(1, 3), ['A1,0,0,1,1.80,N1', 'A2,1,0,1,1.8V,']);
+});
+
 test('nets stay on their row when the Pin column changes', async () => {
   await open('a.csv', CSV);
   await setNet(0, 'N1');

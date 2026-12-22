@@ -63,7 +63,8 @@
     <button id="export" title="Download a copy of the file with the Net and Voltage columns filled in">Export</button>
   </div>
   <div class="hint" style="margin-top:4px">Export downloads a copy of the file (same format) with Net and Voltage
-    filled in. Every sheet, row, column and formula is kept; cell formatting, charts and images are not.
+    filled in. In .xlsx and .xlsm files everything else, including formatting, charts and
+    images, stays as it is; .xls and .ods files lose their formatting.
     The original file is never changed.</div>
 
   <h2>Keys</h2>
@@ -124,6 +125,7 @@
 <script id="demo-wlcsp" type="text/plain" data-src="demo_wlcsp.csv"></script>
 <script id="demo-large" type="text/plain" data-src="demo_large.csv"></script>
 <script id="demo-messy" type="text/plain" data-src="demo_messy.csv"></script>
+<script src="xlsx_patch.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
