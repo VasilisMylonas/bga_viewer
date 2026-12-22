@@ -432,8 +432,37 @@ test('a bank and a net are highlighted the same way', async () => {
   // without the last pixel row: only partly covered, it blends a little on every redraw
   await page.evaluate(() => { window.balls = () => ctx.getImageData(0, 0, cv.width, cv.height - 1).data.join(); });
   const plain = await page.evaluate(() => balls());
-  const bank = await look('.bank[data-b="1"] .nm'), net = await look('.vrow[data-n="N1"] .v');
+  const bank = await look('.bank[data-b="1"] .nm');
+  await page.click('#banksAll');
+  const net = await look('.vrow[data-n="N1"] .v');
   assert.ok(bank[0] !== plain);
   assert.ok(bank[0] === net[0], 'balls look different');
   assert.deepEqual(bank.slice(1), net.slice(1));
+});
+
+test('several banks and nets can be highlighted together', async () => {
+  await open('a.csv', 'Pin,X,Y,Bank,Net\nA1,0,0,1,\nA2,1,0,2,\nA3,2,0,3,GND\nA4,3,0,4,VCC\n');
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('.bank.sel, .vrow.sel')].map(r => r.dataset.b ?? r.dataset.n));
+  const bank = b => page.click(`.bank[data-b="${b}"] .nm`), net = n => page.click(`.vrow[data-n="${n}"] .v`);
+  // what is drawn: a dimmed ball lets the background through
+  const bright = () => page.evaluate(() => S.balls.filter(b => {
+    const [x, y] = toScreen(b.x, b.y), d = ctx.getImageData((x - b.r * S.scale * .7) * DPR, y * DPR, 1, 1).data;
+    return Math.max(d[0], d[1], d[2]) > 150;
+  }).map(b => b.pin));
+  await bank(1); await bank(2);
+  assert.deepEqual([await rows(), await bright()], [['1', '2'], ['A1', 'A2']]);
+  await net('GND');
+  assert.deepEqual([await rows(), await bright()], [['1', '2', 'GND'], ['A1', 'A2', 'A3']]);
+  await exportFile();                                         // stays when exporting
+  assert.deepEqual(await rows(), ['1', '2', 'GND']);
+  await bank(1);                                              // again: removes it
+  assert.deepEqual(await rows(), ['2', 'GND']);
+  await page.click('#netsAll');
+  assert.deepEqual([await rows(), await bright()], [[], ['A1', 'A2', 'A3', 'A4']]);
+  // a net that no longer exists doesn't leave everything dimmed
+  await net('GND'); await page.evaluate(() => setNet(S.balls[2], ''));
+  assert.equal((await bright()).length, 4);
+  // a selected ball highlights its bank; the first click in the list starts anew
+  await clickBall(0); await bank(2);
+  assert.deepEqual([await rows(), await selected()], [['2'], []]);
 });

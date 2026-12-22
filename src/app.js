@@ -14,13 +14,14 @@ const S = {
   fileName: '', sheet: '', rows: [], headerRow: 0,  // headerRow: 1-based, 0 = none
   origin: { r: 0, c: 0 },                       // sheet cell of rows[0][0]
   map: { x: -1, y: -1, pin: -1, bank: -1, name: -1, alt: -1, net: -1, volt: -1 }, yDown: false,
-  balls: [], banks: [], bankIdx: new Map(), selNet: null,
+  balls: [], banks: [], bankIdx: new Map(),
   // The file is the only state: nothing is stored in the browser. Edits live in nets/volts until Export.
   nets: {}, volts: {}, fileVolts: {},           // nets: sheet row -> net; volts: bank -> voltage; fileVolts: from the file
   cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
   colorMode: 'bank',
-  hover: null, selBank: null, found: [], findQ: '', findI: 0,
+  hiBanks: new Set(), hiNets: new Set(),        // highlighted: balls in any of these banks or nets
+  hover: null, found: [], findQ: '', findI: 0,
   sel: [], mode: 'select', box: null,           // sel: selected balls; mode: what dragging does; box: while dragging
 };
 
@@ -204,7 +205,7 @@ function rebuild(fit) {
   const selected = new Set(fit ? [] : S.sel.map(b => b.sheetRow));    // stays selected when the view stays
   S.balls = []; S.banks = []; S.bankIdx = new Map(); S.sel = [];
   typed.net = false;
-  S.hover = null; S.selNet = null; S.found = []; S.findQ = ''; $('#findMsg').textContent = '';
+  S.hover = null; S.found = []; S.findQ = ''; $('#findMsg').textContent = '';
   let msg = '';
   if (map.x < 0 || map.y < 0) {
     msg = 'Select the X and Y columns.';
@@ -261,7 +262,9 @@ function rebuild(fit) {
     $('#srcMsg').className = 'warn';
   }
   S.sel = S.balls.filter(b => selected.has(b.sheetRow));
-  S.selBank = commonBank();
+  if (fit) { S.hiBanks.clear(); S.hiNets.clear(); }
+  for (const b of S.hiBanks) if (!S.bankIdx.has(b)) S.hiBanks.delete(b);
+  if (S.sel.length) highlightSelection();
   renderSel(); renderSide();
   updateDirty();
   updateStatus();
@@ -495,18 +498,19 @@ function draw() {
   }
 
   // balls (each with its own radius)
+  const highlighting = S.hiBanks.size + S.hiNets.size > 0;
   const mono = getComputedStyle(document.body).getPropertyValue('--mono');
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const b of S.balls) {
     const r = Math.max(b.r * S.scale, 0.8);
     const [sx, sy] = toScreen(b.x, b.y);
     if (sx < -r || sy < -r || sx > W + r || sy > H + r) continue;
-    const dim = (S.selBank !== null && b.bank !== S.selBank) || (S.selNet !== null && netOf(b) !== S.selNet);
+    const dim = highlighting && !S.hiBanks.has(b.bank) && !S.hiNets.has(netOf(b));
     ctx.globalAlpha = dim ? 0.22 : 1;
     const col = ballColor(b);
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fillStyle = col; ctx.fill();
-    if ((S.selBank !== null || S.selNet !== null) && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
+    if (highlighting && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
     const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
     if (t) {
       ctx.fillStyle = textOn(col);
@@ -658,10 +662,14 @@ function select(balls, focus = true) {
   commitTyped();
   hideTip();
   S.sel = balls;
-  S.selNet = null;
-  S.selBank = commonBank();                                  // highlight their bank in the list, where its voltage is set
+  highlightSelection();
   renderSel(); renderSide(); scrollBankIntoView(); draw();
   if (balls.length && focus) $('#netInput').focus();
+}
+// highlights the bank of the selected balls, also in the list, where its voltage is set
+function highlightSelection() {
+  const bank = commonBank();
+  S.hiBanks = new Set(bank !== null ? [bank] : []); S.hiNets = new Set();
 }
 // the bank of the selected balls, if they are all in the same one
 function commonBank() {
@@ -758,7 +766,7 @@ function renderSide() {
     }
     S.banks.forEach((b, i) => {
       const row = el.children[i], bi = S.bankIdx.get(b), v = voltOf(b), input = row.querySelector('input');
-      row.classList.toggle('sel', S.selBank === b);
+      row.classList.toggle('sel', S.hiBanks.has(b));
       row.querySelector('.sw').style.background = S.colorMode === 'volt' ? voltColor(v) : bi.color;
       row.querySelector('.ct').textContent = bi.count;
       if (input !== document.activeElement) input.value = v;   // don't overwrite what is being typed
@@ -769,26 +777,31 @@ function renderSide() {
   const ns = [...byN.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
   $('#netCount').textContent = S.balls.length ? `${assigned} of ${S.balls.length} balls` : '';
+  for (const n of S.hiNets) if (!byN.has(n)) S.hiNets.delete(n);     // no ball has it any more
+  $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size;
   $('#netlist').innerHTML = ns.map(n => {
     const pins = byN.get(n);
-    return `<div class="vrow${S.selNet === n ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
+    return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}"><span class="sw" style="background:${hashColor(n)}"></span>
       <span class="v" title="${esc(n)}" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
       <span class="b">${pins.length > 12 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
+// Each click adds or removes one. With balls selected, only their bank is highlighted: starts anew.
+function toggleHighlight(which, key) {
+  if (S.sel.length) select([]);
+  if (!S[which].delete(key)) S[which].add(key);
+  renderSide(); draw();
+}
+$('#banksAll').onclick = $('#netsAll').onclick = () => select([]);
 $('#netlist').addEventListener('click', e => {
   const n = e.target.closest('.vrow')?.dataset.n; if (n == null) return;
-  const on = S.selNet !== n;
-  select([]);
-  S.selNet = on ? n : null; renderSide(); draw();
+  toggleHighlight('hiNets', n);
 });
 $('#banks').addEventListener('click', e => {
   if (e.target.tagName === 'INPUT') return;
   const row = e.target.closest('.bank'); if (!row) return;
   const b = row.dataset.b;
-  const on = S.selBank !== b;
-  select([]);
-  S.selBank = on ? b : null; renderSide(); draw();
+  toggleHighlight('hiBanks', b);
 });
 $('#banks').addEventListener('change', e => {
   const b = e.target.dataset.b; if (b == null) return;
@@ -800,7 +813,7 @@ $('#banks').addEventListener('keydown', e => {
   e.stopPropagation();
 });
 function scrollBankIntoView() {
-  const el = [...$('#banks').children].find(c => c.dataset.b === S.selBank);
+  const el = [...$('#banks').children].find(c => S.hiBanks.has(c.dataset.b));
   if (el) el.scrollIntoView({ block: 'nearest' });
 }
 
