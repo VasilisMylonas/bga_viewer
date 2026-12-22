@@ -402,3 +402,16 @@ test('view buttons', async () => {
   assert.deepEqual(await selected(), []);
   await page.click('#fit'); assert.equal((await view())[2], 0);
 });
+
+test('find from the top bar', async () => {
+  await open('a.csv', CSV);
+  await page.fill('#find', 'b1'); await page.click('#findBtn');
+  assert.deepEqual(await selected(), ['B1']);
+  assert.equal(await text('#findMsg'), '1 match');
+  await page.fill('#find', 'ba'); await page.keyboard.press('Enter');
+  assert.equal(await text('#findMsg'), 'Match 1 of 2');
+  await page.click('#findBtn');
+  assert.deepEqual(await selected(), ['B1']);                 // bar, then baz
+  await page.fill('#find', 'nope'); await page.click('#findBtn');
+  assert.equal(await text('#findMsg'), 'No match');
+});

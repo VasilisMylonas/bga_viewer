@@ -1052,8 +1052,6 @@ const DEMOS = [
 ];
 $('#demoSel').innerHTML += DEMOS.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('');
 $('#demoSel').onchange = e => { if (e.target.value) loadDemo(e.target.value); e.target.value = ''; };
-$('#emptyDemos').innerHTML = DEMOS.map(([id, t]) => `<button data-demo="${id}">${esc(t)}</button>`).join('');
-$('#emptyDemos').onclick = e => { const id = e.target.dataset.demo; if (id) loadDemo(id); };
 
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
@@ -1064,9 +1062,13 @@ function viewChanged() {
 
 $('#find').addEventListener('keydown', e => {
   e.stopPropagation();
-  if (e.key === 'Escape') { e.target.blur(); return; }
-  if (e.key !== 'Enter') return;
-  const q = e.target.value.trim().toUpperCase(); if (!q) return;
+  if (e.key === 'Escape') e.target.blur();
+  if (e.key === 'Enter') find();
+});
+$('#findBtn').onclick = find;
+// the first match, or the next one if nothing else was typed since
+function find() {
+  const q = $('#find').value.trim().toUpperCase(); if (!q) return;
   if (q !== S.findQ) {
     S.findQ = q; S.findI = 0;
     // exact pin/name/alt/net matches win; otherwise substring matches on name, alt and net
@@ -1078,15 +1080,15 @@ $('#find').addEventListener('keydown', e => {
   }
   if (!S.found.length) {
     $('#findMsg').textContent = 'No match';
-    e.target.style.borderColor = '#e06060'; setTimeout(() => e.target.style.borderColor = '', 800); draw(); return;
+    draw(); return;
   }
-  $('#findMsg').textContent = S.found.length > 1 ? `${S.findI + 1} of ${S.found.length} — Enter for next` : '1 match';
+  $('#findMsg').textContent = S.found.length > 1 ? `Match ${S.findI + 1} of ${S.found.length}` : '1 match';
   const b = S.found[S.findI];
   S.scale = Math.max(S.scale, 26 / b.r);
   const [sx, sy] = toScreen(b.x, b.y);
   S.panX += W / 2 - sx; S.panY += H / 2 - sy;
   select([b], false);
-});
+}
 $('#find').addEventListener('search', e => { if (!e.target.value) clearFind(); });
 function clearFind() { S.found = []; S.findQ = ''; $('#findMsg').textContent = ''; draw(); }
 

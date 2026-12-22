@@ -64,7 +64,6 @@
   #cv.dragging { cursor: grabbing; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 10px; color: var(--muted); pointer-events: none; text-align: center; }
-  #empty button { pointer-events: auto; }
   #empty .big { font-size: 15px; color: var(--text); }
   body.drop main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 
@@ -75,7 +74,7 @@
   #tip td { padding: 0 8px 0 0; vertical-align: top; }
   #tip td:first-child { color: var(--muted); }
 
-  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px;
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); }
   #toolbar .grp { display: flex; gap: 4px; }
   #toolbar button { white-space: nowrap; }
@@ -96,7 +95,11 @@
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
-  #findMsg { margin-left: 86px; }
+  #findBox { position: relative; margin-left: auto; }
+  #findBox input { width: 130px; }
+  #findMsg { position: absolute; z-index: 5; right: 0; top: calc(100% + 14px); padding: 3px 8px; font-size: 12px; white-space: nowrap;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; }
+  #findMsg:empty { display: none; }
   #netlist .vrow { cursor: pointer; border-radius: 3px; }
   #netlist .vrow:hover { background: var(--panel2); }
   #netlist .vrow.sel { background: #3a1f2b; }
@@ -109,7 +112,7 @@
   button:disabled { opacity: .5; cursor: default; }
 
   #compass { width: 90px; height: 90px; position: absolute; left: 12px; bottom: 12px; pointer-events: none; }
-  #viewBadge { position: absolute; right: 12px; top: 10px; font-weight: 600; letter-spacing: .08em;
+  #viewBadge { position: absolute; left: 12px; top: 10px; font-weight: 600; letter-spacing: .08em;
     font-size: 11px; padding: 3px 8px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); }
   #viewBadge.bottom { color: #f5b041; border-color: #6b5020; }
 
@@ -173,8 +176,6 @@
 
   <section id="viewBox" hidden>
     <h2>View</h2>
-    <label class="row">Find <input type="search" id="find" placeholder="Pin, name or net"></label>
-    <div class="hint" id="findMsg"></div>
     <label class="row">Color by <select id="colorMode">
       <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
     <label class="row" title="How the X/Y numbers in the file were drawn">File drawn <select id="srcConv">
@@ -202,11 +203,12 @@
 
 <main id="main">
   <div id="toolbar">
-    <div class="seg"><button id="mSelect" title="Dragging draws a box around balls to select them">Select</button><button id="mMove" title="Dragging moves the view">Move view</button></div>
+    <div class="seg"><button id="mSelect" title="Dragging draws a box around balls to select them">Select</button><button id="mMove" title="Dragging moves the view">Move</button></div>
     <div class="grp"><button id="undo">Undo</button><button id="redo">Redo</button></div>
     <div class="grp"><button id="zoomOut" title="Zoom out">−</button><button id="zoomIn" title="Zoom in">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
     <div class="grp"><button id="rotL" title="Rotate 90° to the left (Shift+R)">⟲ Rotate</button><button id="rotR" title="Rotate 90° to the right (R)">⟳ Rotate</button></div>
-    <div class="seg"><button id="vTop" title="View from the top (B)">Top view</button><button id="vBottom" title="View from the bottom (B)">Bottom view</button></div>
+    <div class="seg"><button id="vTop" title="View from the top (B)">Top</button><button id="vBottom" title="View from the bottom (B)">Bottom</button></div>
+    <div class="grp" id="findBox"><input type="search" id="find" placeholder="Pin, name or net"><button id="findBtn" title="Find; press again for the next match (Enter)">Find</button><div id="findMsg"></div></div>
   </div>
   <div id="stage">
   <canvas id="cv"></canvas>
@@ -214,8 +216,6 @@
   <div id="viewBadge">TOP VIEW</div>
   <div id="empty">
     <div class="big">Open a CSV or Excel ballout with X, Y, Pin, Bank columns</div>
-    <div>Drop the file here, or try a demo:</div>
-    <div class="btns" id="emptyDemos" style="justify-content:center;max-width:560px"></div>
   </div>
   <div id="notice" hidden><span id="noticeText"></span> <button id="noticeReload" hidden>Reload</button></div>
   <div id="tip"></div>
@@ -5761,8 +5761,6 @@ const DEMOS = [
 ];
 $('#demoSel').innerHTML += DEMOS.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('');
 $('#demoSel').onchange = e => { if (e.target.value) loadDemo(e.target.value); e.target.value = ''; };
-$('#emptyDemos').innerHTML = DEMOS.map(([id, t]) => `<button data-demo="${id}">${esc(t)}</button>`).join('');
-$('#emptyDemos').onclick = e => { const id = e.target.dataset.demo; if (id) loadDemo(id); };
 
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
@@ -5773,9 +5771,13 @@ function viewChanged() {
 
 $('#find').addEventListener('keydown', e => {
   e.stopPropagation();
-  if (e.key === 'Escape') { e.target.blur(); return; }
-  if (e.key !== 'Enter') return;
-  const q = e.target.value.trim().toUpperCase(); if (!q) return;
+  if (e.key === 'Escape') e.target.blur();
+  if (e.key === 'Enter') find();
+});
+$('#findBtn').onclick = find;
+// the first match, or the next one if nothing else was typed since
+function find() {
+  const q = $('#find').value.trim().toUpperCase(); if (!q) return;
   if (q !== S.findQ) {
     S.findQ = q; S.findI = 0;
     // exact pin/name/alt/net matches win; otherwise substring matches on name, alt and net
@@ -5787,15 +5789,15 @@ $('#find').addEventListener('keydown', e => {
   }
   if (!S.found.length) {
     $('#findMsg').textContent = 'No match';
-    e.target.style.borderColor = '#e06060'; setTimeout(() => e.target.style.borderColor = '', 800); draw(); return;
+    draw(); return;
   }
-  $('#findMsg').textContent = S.found.length > 1 ? `${S.findI + 1} of ${S.found.length} — Enter for next` : '1 match';
+  $('#findMsg').textContent = S.found.length > 1 ? `Match ${S.findI + 1} of ${S.found.length}` : '1 match';
   const b = S.found[S.findI];
   S.scale = Math.max(S.scale, 26 / b.r);
   const [sx, sy] = toScreen(b.x, b.y);
   S.panX += W / 2 - sx; S.panY += H / 2 - sy;
   select([b], false);
-});
+}
 $('#find').addEventListener('search', e => { if (!e.target.value) clearFind(); });
 function clearFind() { S.found = []; S.findQ = ''; $('#findMsg').textContent = ''; draw(); }
 

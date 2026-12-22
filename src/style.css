@@ -57,7 +57,6 @@
   #cv.dragging { cursor: grabbing; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 10px; color: var(--muted); pointer-events: none; text-align: center; }
-  #empty button { pointer-events: auto; }
   #empty .big { font-size: 15px; color: var(--text); }
   body.drop main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 
@@ -68,7 +67,7 @@
   #tip td { padding: 0 8px 0 0; vertical-align: top; }
   #tip td:first-child { color: var(--muted); }
 
-  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px;
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); }
   #toolbar .grp { display: flex; gap: 4px; }
   #toolbar button { white-space: nowrap; }
@@ -89,7 +88,11 @@
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
-  #findMsg { margin-left: 86px; }
+  #findBox { position: relative; margin-left: auto; }
+  #findBox input { width: 130px; }
+  #findMsg { position: absolute; z-index: 5; right: 0; top: calc(100% + 14px); padding: 3px 8px; font-size: 12px; white-space: nowrap;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; }
+  #findMsg:empty { display: none; }
   #netlist .vrow { cursor: pointer; border-radius: 3px; }
   #netlist .vrow:hover { background: var(--panel2); }
   #netlist .vrow.sel { background: #3a1f2b; }
@@ -102,7 +105,7 @@
   button:disabled { opacity: .5; cursor: default; }
 
   #compass { width: 90px; height: 90px; position: absolute; left: 12px; bottom: 12px; pointer-events: none; }
-  #viewBadge { position: absolute; right: 12px; top: 10px; font-weight: 600; letter-spacing: .08em;
+  #viewBadge { position: absolute; left: 12px; top: 10px; font-weight: 600; letter-spacing: .08em;
     font-size: 11px; padding: 3px 8px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); }
   #viewBadge.bottom { color: #f5b041; border-color: #6b5020; }
 
