@@ -773,17 +773,17 @@ function renderSide() {
     });
   }
   const byN = new Map();
-  for (const b of S.balls) { const n = netOf(b); if (n) { if (!byN.has(n)) byN.set(n, []); byN.get(n).push(b.pin || '#' + b.rowNo); } }
+  for (const b of S.balls) { const n = netOf(b); if (n) byN.set(n, (byN.get(n) || 0) + 1); }
   const ns = [...byN.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const assigned = [...byN.values()].reduce((t, l) => t + l.length, 0);
+  const assigned = [...byN.values()].reduce((t, c) => t + c, 0);
   $('#netCount').textContent = S.balls.length ? `${assigned} of ${S.balls.length} balls` : '';
   for (const n of S.hiNets) if (!byN.has(n)) S.hiNets.delete(n);     // no ball has it any more
   $('#banksAll').hidden = !S.hiBanks.size; $('#netsAll').hidden = !S.hiNets.size;
   $('#netlist').innerHTML = ns.map(n => {
-    const pins = byN.get(n);
+    const count = byN.get(n);
     return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
       <span class="v" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
-      <span class="b">${pins.length > 12 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span></div>`;
+      <span class="b">${count} ball${count > 1 ? 's' : ''}</span></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
 // A click highlights only this one (or nothing, if it already was the only one); Ctrl+click adds or removes it.

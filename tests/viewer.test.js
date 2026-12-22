@@ -473,3 +473,9 @@ test('several banks and nets can be highlighted together', async () => {
   await clickBall(0); await ctrl(() => bank(2));
   assert.deepEqual(await rows(), ['1', '2']);
 });
+
+test('the net list shows how many balls each net has', async () => {
+  await open('a.csv', CSV);
+  await page.evaluate(() => { setNet(S.balls[0], 'N1'); setNet(S.balls.slice(1, 3), 'N2'); setNet(S.balls.slice(3), 'N3'); });
+  assert.deepEqual(await page.locator('.vrow .b').allTextContents(), ['1 ball', '2 balls', '3 balls']);
+});

@@ -108,10 +108,10 @@
   .bank .ct { color: var(--muted); font-size: 11px; }
   .bank input { font-family: var(--mono); padding: 2px 4px; text-align: right; }
   .vlist { display: flex; flex-direction: column; }
-  .vrow { display: grid; grid-template-columns: 14px 130px 1fr; gap: 6px; align-items: start; padding: 4px; }
+  .vrow { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: start; padding: 4px; }
   .vrow .sw { width: 12px; height: 12px; border-radius: 3px; margin-top: 2px; }
   .vrow .v { font-family: var(--mono); }
-  .vrow .b { color: var(--muted); font-family: var(--mono); font-size: 11px; word-break: break-word; }
+  .vrow .b { color: var(--muted); font-size: 11px; line-height: 18px; }
 
   footer { grid-column: 1 / -1; background: var(--panel); border-top: 1px solid var(--line); display: flex;
     gap: 18px; align-items: center; padding: 0 12px; color: var(--muted); font-size: 12px; font-family: var(--mono);
