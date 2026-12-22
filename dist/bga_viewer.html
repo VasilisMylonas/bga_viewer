@@ -5139,8 +5139,7 @@ function draw() {
     let ci = 0, bd = Infinity;
     corners.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; ci = i; } });
     const c = corners[ci], a = corners[(ci + 1) % 4], b = corners[(ci + 3) % 4];
-    // clearly visible on dense packages too, but never a large part of the package
-    const L = Math.min(Math.max(S.pitch * 0.8 * S.scale, 28), 40, Math.min(x1 - x0, y1 - y0) * S.scale / 4);
+    const L = Math.min(S.pitch * 0.8 * S.scale, 40);
     const u = (q) => { const dx = q[0] - c[0], dy = q[1] - c[1], n = Math.hypot(dx, dy) || 1; return [c[0] + dx / n * L, c[1] + dy / n * L]; };
     ctx.beginPath(); ctx.moveTo(...c); ctx.lineTo(...u(a)); ctx.lineTo(...u(b)); ctx.closePath();
     ctx.fillStyle = '#c9d1dc'; ctx.fill();

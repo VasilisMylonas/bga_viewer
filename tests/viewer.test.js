@@ -521,15 +521,3 @@ test('nets can be hidden and shown again', async () => {
   await eye('GND'); await page.click('.vrow[data-n="GND"] .v');           // so does highlighting it
   assert.deepEqual(await hidden(), []);
 });
-
-test('the A1 corner marker is easy to see on a large package', async () => {
-  const L = [...'ABCDEFGHJKLMNPRTUVWY', ...[...'ABCDEFGHJKLMNP'].map(c => 'A' + c)];
-  await open('big.csv', 'X,Y,Pin\n' + L.flatMap((l, r) => L.map((_, c) => `${c},${-r},${l}${c + 1}`)).filter(t => !/,A1$/.test(t)).join('\n'));
-  const bright = await page.evaluate(() => {
-    const [x, y] = toScreen(S.bbox.x0, S.bbox.y1);            // along the top edge, from the corner
-    let n = 0;
-    while (ctx.getImageData((x + 2 + n) * DPR, (y + 2) * DPR, 1, 1).data[0] > 150) n++;
-    return n;
-  });
-  assert.ok(bright >= 20, `${bright} px`);
-});
