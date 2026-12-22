@@ -122,6 +122,14 @@
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
 
+  dialog { width: 400px; max-width: calc(100vw - 32px); padding: 16px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  dialog h2 { font-size: 14px; }
+  dialog p { margin: 0 0 12px; }
+  dialog p.warn { font-size: inherit; }
+  #useNames { width: 100%; margin-top: 8px; }
+
   /* selected balls */
   #selBox input { font-family: var(--mono); }
   #selBox .btns { margin-left: 84px; }
@@ -191,6 +199,7 @@
     </select></label>
     <div class="hint">Check that corner A1 ◤ matches the datasheet.</div>
     <div id="srcMsg" class="hint"></div>
+    <button id="useNames" title="Draw the package without X/Y columns" hidden>Draw from ball names…</button>
   </section>
 </aside>
 
@@ -236,6 +245,15 @@
     </section>
   </div>
 </aside>
+
+<dialog id="namesDialog" aria-labelledby="namesTitle">
+  <h2 id="namesTitle">This file has no X/Y columns</h2>
+  <p>The package can be drawn from the ball names instead: A1 in the corner, A2 next to it, B1 below it.
+    <span id="namesCount"></span></p>
+  <p class="warn">All balls are drawn evenly spaced. If the real package has staggered or uneven spacing, the drawing
+    will not match it. Compare it with the datasheet.</p>
+  <div class="btns"><button class="primary" id="namesDraw">Draw from ball names</button><button id="namesCancel">Cancel</button></div>
+</dialog>
 
 <footer>
   <span id="stBalls"></span><span id="stPitch"></span><span id="stSkip"></span>
@@ -4710,6 +4728,8 @@ const S = {
   // The file is the only state: nothing is stored in the browser. Edits live in nets/volts until Export.
   nets: {}, volts: {}, fileVolts: {},           // nets: sheet row -> net; volts: bank -> voltage; fileVolts: from the file
   cx: 0, cy: 0, pitch: 1, r: 0.4, bbox: null, gridLabels: [], pin1: null,
+  fromNames: false,          // the user agreed to draw this sheet from its ball names if it has no X/Y
+  byName: false,             // and it is drawn that way now
   srcSide: 'top', dispSide: 'top', rot: 0, scale: 1, panX: 0, panY: 0,
   colorMode: 'net',
   hiBanks: new Set(), hiNets: new Set(),        // highlighted: balls in any of these banks or nets
@@ -4809,12 +4829,14 @@ function selectSheet(name) {
   S.rows = sheetRows(name);
   S.origin = sheetOrigin(name);
   S.nets = {}; S.volts = {}; clearHistory();
+  S.fromNames = false;
   updateDirty();
   const h = detectHeader(S.rows);
   S.headerRow = h.row;
   S.map = h.map;
   refreshMapping();
   rebuild(true);
+  if (canUseNames()) askNames();
 }
 
 const MAP_IDS = [['x', '#mapX'], ['y', '#mapY'], ['pin', '#mapPin'], ['bank', '#mapBank'], ['name', '#mapName'], ['alt', '#mapAlt'], ['net', '#mapNet'], ['volt', '#mapVolt']];
@@ -4893,6 +4915,40 @@ function letterIndex(s, alpha) {
 }
 const cellStr = v => String(v ?? '').trim();
 
+// Positions on an even grid from ball names: A1 at the top left, seen from the top. null for other names.
+function namePositions(names) {
+  const MAX = 110;           // larger rows/columns aren't balls (e.g. mounting holes "MH1"), and would stretch the package
+  const parsed = names.map(n => /^([A-Z]{1,2})0*([1-9]\d{0,2})$/.exec(cellStr(n).toUpperCase()));
+  const named = parsed.filter(Boolean), odd = named.filter(p => !isJedec(p[1])).length;
+  const alpha = odd > named.length * 0.02 ? ALPHABET : JEDEC;       // a few odd names don't change the row letters
+  return parsed.map(p => {
+    if (!p || (alpha === JEDEC && !isJedec(p[1]))) return null;
+    const row = letterIndex(p[1], alpha), col = +p[2];
+    return row > MAX || col > MAX ? null : { x: col, y: -row };
+  });
+}
+const lacksXY = () => S.map.x < 0 || S.map.y < 0;
+// How many rows have a ball name, if that is enough to draw a package from them
+function countNames() {
+  if (S.map.pin < 0) return null;
+  const names = S.rows.slice(S.headerRow).map(r => cellStr(r[S.map.pin])).filter(Boolean);
+  const good = namePositions(names).filter(Boolean).length;
+  return good >= 2 && good >= names.length * 0.6 ? { good, all: names.length } : null;
+}
+const canUseNames = () => lacksXY() && !S.fromNames && !!countNames();
+function askNames() {
+  const { good, all } = countNames();
+  $('#namesCount').textContent = good === all ? `All ${all} rows have a ball name.`
+    : `${good} of ${all} rows have a ball name; the others are left out.`;
+  if (!$('#namesDialog').open) $('#namesDialog').showModal();
+}
+$('#namesDraw').onclick = () => {
+  $('#namesDialog').close();
+  if (lacksXY()) { S.fromNames = true; rebuild(true); }
+};
+$('#namesCancel').onclick = () => $('#namesDialog').close();
+$('#useNames').onclick = askNames;
+
 function rebuild(fit) {
   const { map } = S;
   const selected = new Set(fit ? [] : S.sel.map(b => b.sheetRow));    // stays selected when the view stays
@@ -4900,7 +4956,11 @@ function rebuild(fit) {
   typed.net = false;
   S.hover = null; S.found = []; S.findQ = ''; $('#findMsg').textContent = '';
   let msg = '';
-  if (map.x < 0 || map.y < 0) {
+  S.byName = lacksXY() && S.fromNames && map.pin >= 0;
+  $('#stSkip').textContent = '';
+  $('#useNames').hidden = !canUseNames();
+  $('#srcConv').disabled = S.byName;                         // ball names always count from the top
+  if (lacksXY() && !S.byName) {
     msg = 'Select the X and Y columns.';
   } else {
     const data = S.rows.slice(S.headerRow);
@@ -4909,14 +4969,21 @@ function rebuild(fit) {
     const yNum = data.every(r => cellStr(r[map.y]) === '' || isFinite(num(r[map.y])));
     const xAlpha = axisAlphabet(data.map(r => r[map.x])), yAlpha = axisAlphabet(data.map(r => r[map.y]));
     const conv = (v, isNum, alpha) => isNum || isFinite(num(v)) ? num(v) : letterIndex(v, alpha);
+    const named = S.byName ? namePositions(data.map(r => r[map.pin])) : null;
     let skipped = 0;
     data.forEach((r, i) => {
-      const xv = r[map.x], yv = r[map.y];
-      if (cellStr(xv) === '' && cellStr(yv) === '') return;
-      let x = conv(xv, xNum, xAlpha), y = conv(yv, yNum, yAlpha);
-      if (!isFinite(x) || !isFinite(y)) { skipped++; return; }
-      if (!yNum) y = -y;        // row letters run top → bottom
-      if (S.yDown) y = -y;
+      let x, y;
+      if (named) {
+        if (!named[i]) { if (cellStr(r[map.pin]) !== '') skipped++; return; }
+        ({ x, y } = named[i]);
+      } else {
+        const xv = r[map.x], yv = r[map.y];
+        if (cellStr(xv) === '' && cellStr(yv) === '') return;
+        x = conv(xv, xNum, xAlpha); y = conv(yv, yNum, yAlpha);
+        if (!isFinite(x) || !isFinite(y)) { skipped++; return; }
+        if (!yNum) y = -y;        // row letters run top → bottom
+        if (S.yDown) y = -y;
+      }
       const pin = map.pin >= 0 ? cellStr(r[map.pin]) : '';
       const bank = map.bank >= 0 ? cellStr(r[map.bank]) : '';
       const name = map.name >= 0 ? cellStr(r[map.name]) : '';
@@ -4927,8 +4994,8 @@ function rebuild(fit) {
       const sheetRow = S.origin.r + S.headerRow + i;
       S.balls.push({ x, y, pin, bank, name, alt, fileNet, fileVolt, row: r, rowNo, sheetRow });
     });
-    $('#stSkip').textContent = skipped ? `${skipped} rows skipped (bad X/Y)` : '';
-    if (!S.balls.length) msg = 'No rows with valid X/Y in these columns.';
+    $('#stSkip').textContent = skipped ? `${skipped} rows skipped (${named ? 'no ball name' : 'bad X/Y'})` : '';
+    if (!S.balls.length) msg = named ? 'No ball names in the Pin column.' : 'No rows with valid X/Y in these columns.';
     else if (map.bank < 0) msg = 'No Bank column selected: voltages cannot be assigned.';
   }
   $('#srcMsg').textContent = msg;
@@ -4952,6 +5019,10 @@ function rebuild(fit) {
     const list = S.dups.slice(0, 4).map(([a, b]) => `${a.pin || '?'}/${b.pin || '?'}`).join(', ');
     $('#srcMsg').textContent = ($('#srcMsg').textContent ? $('#srcMsg').textContent + ' ' : '') +
       `${S.dups.length} pair(s) of balls at the same position: ${list}${S.dups.length > 4 ? ', …' : ''}.`;
+    $('#srcMsg').className = 'warn';
+  }
+  if (S.byName && S.balls.length) {
+    $('#srcMsg').textContent = `No X/Y columns: drawn from the ball names, evenly spaced. ${$('#srcMsg').textContent}`.trim();
     $('#srcMsg').className = 'warn';
   }
   S.sel = S.balls.filter(b => selected.has(b.sheetRow));
@@ -5099,7 +5170,7 @@ const fmtV = v => v === '' || v == null ? '' : (isFinite(Number(v)) ? v + ' V' :
 const cv = $('#cv'), ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
 const ROT = { 0: [1, 0], 90: [0, -1], 180: [-1, 0], 270: [0, 1] };   // clockwise on screen
-const mirrored = () => S.srcSide !== S.dispSide;
+const mirrored = () => (S.byName ? 'top' : S.srcSide) !== S.dispSide;
 
 function toScreen(x, y) {
   let dx = x - S.cx, dy = y - S.cy;
@@ -5244,7 +5315,7 @@ function drawCompass() {
     [S.scale, S.panX, S.panY] = save;
     return [b[0] - a[0], b[1] - a[1]];
   };
-  const x = dir(1, 0), y = dir(0, S.yDown ? -1 : 1);
+  const x = dir(1, 0), y = dir(0, S.yDown && !S.byName ? -1 : 1);
   const o = [0, 1].map(i => COMPASS / 2 - 13 * (x[i] + y[i]));      // so that both arrows are centered, whichever way they point
   for (const [lbl, v, col] of [['X', x, '#ef6f6f'], ['Y', y, '#6fd08c']]) {
     const e = [o[0] + v[0] * 20, o[1] + v[1] * 20];
@@ -5292,7 +5363,7 @@ cv.addEventListener('pointermove', e => {
   if (b !== S.hover) { S.hover = b; draw(); }
   cv.classList.toggle('over', !!b);
   b ? showTip(b, e.offsetX, e.offsetY) : hideTip();
-  if (S.balls.length) { let [x, y] = toData(e.offsetX, e.offsetY); if (S.yDown) y = -y; $('#stCursor').textContent = `x ${fmtN(x)}  y ${fmtN(y)}`; }
+  if (S.balls.length && !S.byName) { let [x, y] = toData(e.offsetX, e.offsetY); if (S.yDown) y = -y; $('#stCursor').textContent = `x ${fmtN(x)}  y ${fmtN(y)}`; }
 });
 cv.addEventListener('pointerup', e => {
   if (!drag) return;
@@ -5340,7 +5411,7 @@ function showTip(b, x, y) {
     `<table><tr><td>Net</td><td>${net ? '<b>' + esc(net) + '</b>' : '<span class="unset">unset</span>'}</td></tr>` +
     `<tr><td>Bank</td><td>${esc(b.bank || '—')}</td></tr>` +
     `<tr><td>Voltage</td><td>${v ? esc(fmtV(v)) : '<span class="unset">unset</span>'}</td></tr>` +
-    `<tr><td>X, Y</td><td>${esc(cellStr(b.row[S.map.x]))}, ${esc(cellStr(b.row[S.map.y]))}</td></tr>${extra}</table>`;
+    (S.byName ? '' : `<tr><td>X, Y</td><td>${esc(cellStr(b.row[S.map.x]))}, ${esc(cellStr(b.row[S.map.y]))}</td></tr>`) + `${extra}</table>`;
   tip.style.display = 'block';
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = (x + 16 + tw > W ? x - tw - 12 : x + 16) + 'px';
@@ -5538,9 +5609,9 @@ function scrollBankIntoView() {
 function updateStatus() {
   $('#stBalls').textContent = S.balls.length ? `${S.balls.length} balls · ${S.banks.length} banks` : '';
   const vp = S.pitchMax > S.pitchMin * 1.15;   // more than ~15 % spread: variable pitch
-  $('#stPitch').textContent = S.balls.length < 2 ? ''
+  $('#stPitch').textContent = S.balls.length < 2 ? '' : S.byName ? 'drawn from ball names'
     : vp ? `variable pitch ${fmtN(S.pitchMin)}–${fmtN(S.pitchMax)}` : `pitch ≈ ${fmtN(S.pitch)}`;
-  if (!S.balls.length) $('#stCursor').textContent = '';
+  if (!S.balls.length || S.byName) $('#stCursor').textContent = '';
 }
 
 /* ---------------- voltages (per bank) ---------------- */
@@ -5727,7 +5798,10 @@ $('#headerRow').onchange = e => {
   remap(Math.max(0, Math.min(S.rows.length, (parseInt(e.target.value) || 0) - S.origin.r)), S.map, true);
 };
 for (const [k, id] of MAP_IDS) {
-  $(id).onchange = e => remap(S.headerRow, { ...S.map, [k]: +e.target.value }, k === 'x' || k === 'y');
+  $(id).onchange = e => {
+    remap(S.headerRow, { ...S.map, [k]: +e.target.value }, k === 'x' || k === 'y' || (k === 'pin' && S.byName));
+    if (k === 'pin' && canUseNames()) askNames();
+  };
 }
 $('#srcConv').onchange = e => {
   const [side, ydir] = e.target.value.split('-');

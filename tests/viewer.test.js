@@ -280,7 +280,7 @@ test('text files keep their separator', async () => {
 });
 
 test('a first file without X/Y columns asks for them', async () => {
-  await open('a.csv', 'Pin,Bank,Name\nA1,1,foo\nA2,1,bar\n');
+  await open('a.csv', 'Pin,Bank,Name\nVCC,1,foo\nCLK,1,bar\n');
   await page.waitForFunction(() => document.querySelector('#srcMsg').textContent);
   assert.deepEqual(dialogs, []);
   assert.equal(await text('#srcMsg'), 'Select the X and Y columns.');
@@ -520,4 +520,48 @@ test('nets can be hidden and shown again', async () => {
   assert.deepEqual(await hidden(), []);
   await eye('GND'); await page.click('.vrow[data-n="GND"] .v');           // so does highlighting it
   assert.deepEqual(await hidden(), []);
+});
+
+test('a file without X/Y can be drawn from the ball names, after a warning', async () => {
+  const at = () => page.evaluate(() => Object.fromEntries(S.balls.map(b => [b.pin, [b.x, b.y]])));
+  const popup = page.locator('#namesDialog');
+  const src = 'Device XC7 pinout\n\nPin,Pin Name,Bank\nA2,IO_1,14\nB1,IO_2,14\nH1,IO_3,15\nJ1,IO_4,15\nAA3,GND,NA\nMH1,,\nTotal Number of Pins,5,\n';
+  await page.selectOption('#srcConv', 'bottom-down').catch(() => {});        // hidden before a file is open
+  await open('pinout.csv', src);
+  assert.match(await popup.innerText(), /5 of 7 rows.*evenly spaced/s);
+  await popup.getByText('Cancel').click();                                  // nothing is drawn, the button stays
+  assert.deepEqual([await at(), await text('#srcMsg')], [{}, 'Select the X and Y columns.']);
+  await page.click('#useNames');
+  await popup.getByText('Draw from ball names').click();
+  // I is no row letter: J follows H
+  assert.deepEqual(await at(), { A2: [2, -1], B1: [1, -2], H1: [1, -8], J1: [1, -9], AA3: [3, -21] });
+  assert.match(await text('#srcMsg'), /^No X\/Y columns: drawn from the ball names/);
+  assert.match(await text('#stSkip'), /^2 rows skipped/);
+  assert.equal(await page.isDisabled('#srcConv'), true);
+  // A1 is at the top left from the top, at the top right from the bottom
+  const side = () => page.evaluate(() => { const p = n => toScreen(...(b => [b.x, b.y])(S.balls.find(b => b.pin === n)));
+    return [p('A2')[0] > p('B1')[0], p('A2')[1] < p('B1')[1]]; });
+  assert.deepEqual(await side(), [true, true]);
+  await page.click('#vBottom');
+  assert.deepEqual(await side(), [false, true]);
+  // edits are saved without adding X/Y
+  await page.evaluate(() => { setVolt('14', '1.8'); setNet(S.balls[0], 'CLK'); });
+  const lines = await exportText();
+  assert.equal(lines[2], 'Pin,Pin Name,Bank,Net,Voltage');
+  assert.equal(lines[3], 'A2,IO_1,14,CLK,1.8');
+  // the next file asks again; one with X/Y doesn't
+  await open('b.csv', 'Pin,Bank\nA1,1\nA2,1\n');
+  assert.equal(await popup.isVisible(), true);
+  await page.keyboard.press('Escape');
+  await open('c.csv', CSV);
+  assert.equal(await popup.isVisible(), false);
+  assert.equal(await page.isDisabled('#srcConv'), false);
+});
+
+test('real X/Y columns replace the drawing from ball names', async () => {
+  await open('a.csv', 'Pin,Bank,Across,Down\nA1,1,0,0\nA2,1,5,0\nB1,1,0,5\n');
+  await page.click('#namesDialog .primary');
+  assert.equal(await page.evaluate(() => S.byName), true);
+  await page.selectOption('#mapX', '2'); await page.selectOption('#mapY', '3');
+  assert.deepEqual(await page.evaluate(() => [S.byName, S.balls[1].x]), [false, 5]);
 });

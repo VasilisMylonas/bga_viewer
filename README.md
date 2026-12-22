@@ -65,6 +65,8 @@ same way and list them in `SOURCES` in the Makefile.
 
 - CSV/TSV or Excel input; choose the sheet, header row and columns: X, Y, Pin, Bank, and optional
   Name (pin name), Alt (comma-separated alt names), Net and Voltage. Name and Alt are shown as they are in the file.
+- A file without X/Y columns (e.g. an FPGA vendor's pinout) can be drawn from its ball names (A1, A2, B1…). The viewer
+  asks first: the balls are evenly spaced, which doesn't match staggered or variable-pitch packages.
 - Each ball has a **voltage**, which comes from its bank, and its own **net**.
   - Click a ball, or drag a box around several (Ctrl+click adds or removes one), and set their net
     in the panel on the right. What you typed is applied when you go on; Esc discards it.

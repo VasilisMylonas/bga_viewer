@@ -46,6 +46,7 @@
     </select></label>
     <div class="hint">Check that corner A1 ◤ matches the datasheet.</div>
     <div id="srcMsg" class="hint"></div>
+    <button id="useNames" title="Draw the package without X/Y columns" hidden>Draw from ball names…</button>
   </section>
 </aside>
 
@@ -91,6 +92,15 @@
     </section>
   </div>
 </aside>
+
+<dialog id="namesDialog" aria-labelledby="namesTitle">
+  <h2 id="namesTitle">This file has no X/Y columns</h2>
+  <p>The package can be drawn from the ball names instead: A1 in the corner, A2 next to it, B1 below it.
+    <span id="namesCount"></span></p>
+  <p class="warn">All balls are drawn evenly spaced. If the real package has staggered or uneven spacing, the drawing
+    will not match it. Compare it with the datasheet.</p>
+  <div class="btns"><button class="primary" id="namesDraw">Draw from ball names</button><button id="namesCancel">Cancel</button></div>
+</dialog>
 
 <footer>
   <span id="stBalls"></span><span id="stPitch"></span><span id="stSkip"></span>
