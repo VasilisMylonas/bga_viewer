@@ -339,7 +339,6 @@ test('select several balls with a box or Ctrl+click and set one net', async () =
   await box(0, 3);
   assert.deepEqual(await selected(), ['A1', 'A2', 'B1', 'B2']);
   assert.match(await text('#selCount'), /4 balls/);
-  assert.ok(await page.isDisabled('#voltInput'));             // two banks
   for (const i of [1, 4]) { const [x, y] = await at(i); await page.keyboard.down('Control'); await page.mouse.click(x, y); await page.keyboard.up('Control'); }
   assert.deepEqual(await selected(), ['A1', 'B1', 'B2', 'C1']);
   await page.fill('#netInput', 'GND'); await page.click('#netApply');
@@ -355,16 +354,15 @@ test('select several balls with a box or Ctrl+click and set one net', async () =
   assert.equal(await page.evaluate(() => S.balls.filter(netOf).length), 4);
 });
 
-test('the panel sets the voltage of the whole bank', async () => {
+test('the selection panel sets only the net; voltages are set in the bank list', async () => {
   await open('a.csv', CSV);
   await clickBall(2);
-  assert.match(await text('#voltMsg'), /all 4 balls of bank 2/);
+  assert.equal(await page.locator('#selBox input').count(), 1);
+  assert.equal(await page.getAttribute('.bank.sel', 'data-b'), '2');
   await page.keyboard.type('CLK');
-  await page.click('#voltInput'); await page.keyboard.type('3.3');
-  await clickBall(0);                                         // both are applied on going on
+  await bankInput('2').click(); await page.keyboard.type('3.3');   // the net is applied on going on
+  await clickBall(0);
   assert.deepEqual(await page.evaluate(() => [netOf(S.balls[2]), netOf(S.balls[0]), S.volts]), ['CLK', '', { 2: '3.3' }]);
-  assert.equal(await bankInput('2').inputValue(), '3.3');
-  assert.equal(await page.inputValue('#voltInput'), '');
 });
 
 test('undo and redo, also across an export', async () => {

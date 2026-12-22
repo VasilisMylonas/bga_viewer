@@ -27,7 +27,7 @@ if (Desktop) {
   // what is typed but not yet entered; a reload would wipe it
   function typing() {
     const a = document.activeElement;
-    return typed.net || typed.volt ||
+    return typed.net ||
       (a?.dataset?.b != null && a.value !== voltOf(a.dataset.b));
   }
   async function reload() {

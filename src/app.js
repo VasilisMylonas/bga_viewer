@@ -203,7 +203,7 @@ function rebuild(fit) {
   const { map } = S;
   const selected = new Set(fit ? [] : S.sel.map(b => b.sheetRow));    // stays selected when the view stays
   S.balls = []; S.banks = []; S.bankIdx = new Map(); S.sel = [];
-  typed.net = typed.volt = false;
+  typed.net = false;
   S.hover = null; S.selNet = null; S.found = []; S.findQ = ''; $('#findMsg').textContent = '';
   let msg = '';
   if (map.x < 0 || map.y < 0) {
@@ -652,14 +652,14 @@ function altHtml(b) {
 }
 function hideTip() { $('#tip').style.display = 'none'; }
 
-/* ---------------- selected balls: the one place to edit nets and voltages ---------------- */
+/* ---------------- selected balls: set their net ---------------- */
 $('#voltPresets').innerHTML = PRESETS.map(v => `<option value="${v}">`).join('');
 function select(balls, focus = true) {
   commitTyped();
   hideTip();
   S.sel = balls;
   S.selNet = null;
-  S.selBank = commonBank();                                  // highlight the bank whose voltage can be set
+  S.selBank = commonBank();                                  // highlight their bank in the list, where its voltage is set
   renderSel(); renderSide(); scrollBankIntoView(); draw();
   if (balls.length && focus) $('#netInput').focus();
 }
@@ -672,43 +672,34 @@ function renderSel() {
   const { sel } = S;
   $('#selCount').textContent = !sel.length ? 'click a ball or drag a box' : sel.length > 1 ? `${sel.length} balls` : sel[0].pin || '#' + sel[0].rowNo;
   $('#selNone').hidden = !sel.length;
-  for (const id of ['#netInput', '#netApply', '#netClear', '#voltInput']) $(id).disabled = !sel.length;
+  for (const id of ['#netInput', '#netApply', '#netClear']) $(id).disabled = !sel.length;
   if (!sel.length) {
-    $('#netInput').value = $('#voltInput').value = '';
-    $('#netInput').placeholder = $('#voltMsg').textContent = '';
+    $('#netInput').value = $('#netInput').placeholder = '';
     return;
   }
-  const bank = commonBank(), banks = new Set(sel.map(b => b.bank));
   const nets = new Set(sel.map(netOf));
   if (!typed.net) $('#netInput').value = nets.size === 1 ? [...nets][0] : '';
   $('#netInput').placeholder = nets.size > 1 ? 'Different nets' : '';
   const names = new Set(S.balls.map(netOf).filter(Boolean));  // suggest nets already used
   $('#netNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
-  $('#voltInput').disabled = bank === null;
-  if (!typed.volt) $('#voltInput').value = bank === null ? '' : voltOf(bank);
-  $('#voltMsg').textContent = bank !== null ? `For all ${S.bankIdx.get(bank).count} balls of bank ${bank}`
-    : banks.size > 1 ? 'Set each bank below' : 'These balls have no bank';
 }
 
 // What is typed is applied by Enter, Set or going on to something else; only Escape discards it.
-const typed = { net: false, volt: false };
+const typed = { net: false };
 function commitTyped() {
-  const { net, volt } = typed, bank = commonBank(), n = $('#netInput').value.trim(), v = $('#voltInput').value;
-  typed.net = typed.volt = false;
+  const { net } = typed, n = $('#netInput').value.trim();
+  typed.net = false;
   // an empty field over different nets says nothing: only Clear empties them
   if (net && S.sel.length && (n || S.sel.length === 1)) setNet(S.sel, n);
-  if (volt && bank !== null) setVolt(bank, v);
 }
-function discardTyped() { typed.net = typed.volt = false; renderSel(); }
-for (const [id, k] of [['#netInput', 'net'], ['#voltInput', 'volt']]) {
-  $(id).addEventListener('input', () => { typed[k] = true; });
-  $(id).addEventListener('keydown', e => {
-    if (e.key === 'Enter') { commitTyped(); renderSel(); e.target.blur(); }
-    if (e.key === 'Escape') { discardTyped(); e.target.blur(); }
-    if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
-  });
-  $(id).addEventListener('blur', e => { if (e.relatedTarget && e.relatedTarget.id !== 'netClear') { commitTyped(); renderSel(); } });
-}
+function discardTyped() { typed.net = false; renderSel(); }
+$('#netInput').addEventListener('input', () => { typed.net = true; });
+$('#netInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { commitTyped(); renderSel(); e.target.blur(); }
+  if (e.key === 'Escape') { discardTyped(); e.target.blur(); }
+  if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
+});
+$('#netInput').addEventListener('blur', e => { if (e.relatedTarget && e.relatedTarget.id !== 'netClear') { commitTyped(); renderSel(); } });
 $('#netApply').onclick = () => { if ($('#netInput').value.trim()) typed.net = true; commitTyped(); renderSel(); };
 $('#netClear').onclick = () => { typed.net = false; setNet(S.sel, ''); };
 $('#selNone').onclick = () => select([]);
@@ -1096,7 +1087,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), t = e.target;
   if (k !== 'z' && k !== 'y') return;
   // while something is being typed, undo works on the text
-  if (typed.net || typed.volt || t.id === 'find' || (t.dataset?.b != null && t.value !== voltOf(t.dataset.b))) return;
+  if (typed.net || t.id === 'find' || (t.dataset?.b != null && t.value !== voltOf(t.dataset.b))) return;
   e.preventDefault();
   k === 'y' || e.shiftKey ? redo() : undo();
 });

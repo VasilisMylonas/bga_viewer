@@ -67,9 +67,9 @@ reading the demo CSVs from a local page); use the built file for that.
 - CSV/TSV or Excel input; choose the sheet, header row and columns: X, Y, Pin, Bank, and optional
   Name (pin name), Alt (comma-separated alt names), Net and Voltage. Name and Alt are shown as they are in the file.
 - Each ball has a **voltage**, which comes from its bank, and its own **net**.
-  - Click a ball, or drag a box around several (Ctrl+click adds or removes one), and set their net and their
-    bank's voltage in the panel on the right. What you typed is applied when you go on; Esc discards it.
-  - All bank voltages are also listed under Banks. A bank has one voltage: if the file has different ones,
+  - Click a ball, or drag a box around several (Ctrl+click adds or removes one), and set their net
+    in the panel on the right. What you typed is applied when you go on; Esc discards it.
+  - Set bank voltages in the Banks list on the right. A bank has one voltage: if the file has different ones,
     a warning is shown and saving writes the most common one to all its balls.
   - Undo and redo.
 - **Stateless** (in the browser): nothing is stored in the browser. The file is the only state:

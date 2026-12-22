@@ -76,7 +76,6 @@
   .under { margin-left: 86px; }
   #selBox div.under:not(.hint) { display: flex; gap: 4px; }
   #selBox div.under button { flex: 1; }
-  #voltMsg { min-height: 17px; margin-top: 3px; }
   .alts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
