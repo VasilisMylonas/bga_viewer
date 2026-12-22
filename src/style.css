@@ -72,18 +72,11 @@
   #toolbar .grp { display: flex; gap: 4px; }
   #toolbar button { white-space: nowrap; }
 
-  /* room for the usual details, so that the fields below stay in place from one ball to the next */
-  .info { min-height: 92px; }
-  .info table { border-collapse: collapse; width: 100%; }
-  .info td { padding: 2px 0; vertical-align: top; }
-  .info td:first-child { color: var(--muted); width: 86px; }
-  .info .nm { font-family: var(--mono); word-break: break-word; }
-  .info .alts { margin-top: 0; }
   #selBox input { font-family: var(--mono); }
   .under { margin-left: 86px; }
   #selBox div.under:not(.hint) { display: flex; gap: 4px; }
   #selBox div.under button { flex: 1; }
-  #netMsg, #voltMsg { min-height: 17px; margin-top: 3px; }
+  #voltMsg { min-height: 17px; margin-top: 3px; }
   .alts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }

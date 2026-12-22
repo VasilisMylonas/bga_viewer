@@ -668,36 +668,26 @@ function commonBank() {
   const bank = S.sel.length ? S.sel[0].bank : '';
   return bank !== '' && S.sel.every(b => b.bank === bank) ? bank : null;
 }
-const pinList = balls => balls.slice(0, 12).map(b => b.pin || '#' + b.rowNo).join(', ') + (balls.length > 12 ? ', …' : '');
 function renderSel() {
-  const { sel } = S, one = sel.length === 1 ? sel[0] : null;
-  $('#selCount').textContent = sel.length > 1 ? `${sel.length} balls` : '';
-  $('#selEmpty').hidden = sel.length > 0;
+  const { sel } = S;
+  $('#selCount').textContent = !sel.length ? 'click a ball or drag a box' : sel.length > 1 ? `${sel.length} balls` : sel[0].pin || '#' + sel[0].rowNo;
   $('#selNone').hidden = !sel.length;
   for (const id of ['#netInput', '#netApply', '#netClear', '#voltInput']) $(id).disabled = !sel.length;
   if (!sel.length) {
-    $('#selInfo').innerHTML = ''; $('#netInput').value = $('#voltInput').value = '';
-    $('#netInput').placeholder = $('#netMsg').textContent = $('#voltMsg').textContent = '';
+    $('#netInput').value = $('#voltInput').value = '';
+    $('#netInput').placeholder = $('#voltMsg').textContent = '';
     return;
   }
-  const banks = [...new Set(sel.map(b => b.bank))], bank = commonBank();
-  const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`, nm = t => t ? `<span class="nm">${esc(t)}</span>` : '—';
-  $('#selInfo').innerHTML = row(one ? 'Pin' : 'Pins', nm(pinList(sel))) +
-    (one ? row('Name', nm(one.name)) + row('Alt', altHtml(one) || '—') : '') +
-    row(banks.length > 1 ? 'Banks' : 'Bank', nm(banks.map(b => b || '(none)').join(', ')));
-
+  const bank = commonBank(), banks = new Set(sel.map(b => b.bank));
   const nets = new Set(sel.map(netOf));
   if (!typed.net) $('#netInput').value = nets.size === 1 ? [...nets][0] : '';
   $('#netInput').placeholder = nets.size > 1 ? 'Different nets' : '';
   const names = new Set(S.balls.map(netOf).filter(Boolean));  // suggest nets already used
   $('#netNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
-  const net = nets.size === 1 ? [...nets][0] : '', others = net ? S.balls.filter(b => netOf(b) === net && !sel.includes(b)) : [];
-  $('#netMsg').textContent = others.length ? `Also on ${pinList(others)}` : '';
-
   $('#voltInput').disabled = bank === null;
   if (!typed.volt) $('#voltInput').value = bank === null ? '' : voltOf(bank);
   $('#voltMsg').textContent = bank !== null ? `For all ${S.bankIdx.get(bank).count} balls of bank ${bank}`
-    : banks.length > 1 ? 'Set each bank below' : 'These balls have no bank';
+    : banks.size > 1 ? 'Set each bank below' : 'These balls have no bank';
 }
 
 // What is typed is applied by Enter, Set or going on to something else; only Escape discards it.
