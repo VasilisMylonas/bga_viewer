@@ -180,7 +180,7 @@ const XlsxPatch = (() => {
       let cell = cells.get(c);
       if (!cell) {
         if (v === '') continue;
-        cell = make(row.el, 'c');
+        cell = make(row.el, 'c'); cell.setAttribute('r', encode_cell({ r, c }));
         const style = cells.get(like)?.getAttribute('s');
         if (style) cell.setAttribute('s', style);
         insertSorted(row.el, cells, c, cell); cells.set(c, cell);

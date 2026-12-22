@@ -15,6 +15,7 @@ after(async () => { await browser?.close(); });
 beforeEach(async () => {
   dialogs = []; errors = []; acceptDialogs = true;
   page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+  page.setDefaultTimeout(5000);
   page.on('dialog', d => { dialogs.push(d.message()); return acceptDialogs ? d.accept() : d.dismiss(); });
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(pathToFileURL(HTML).href);
@@ -38,7 +39,7 @@ async function clickBall(i) {
   await page.mouse.click(x, y);
   await page.waitForFunction(i => S.popBall === S.balls[i] && document.activeElement.id === 'popNet', i);
 }
-async function setNet(i, net) { await clickBall(i); await page.fill('#popNet', net); await page.keyboard.press('Enter'); }
+async function setNet(i, net) { await clickBall(i); await page.fill('#popNet', net); await page.keyboard.press('Enter'); await page.click('#popClose'); }
 const bankInput = b => page.locator(`#banks input[data-b="${b}"]`);
 const text = sel => page.textContent(sel);
 
@@ -123,7 +124,8 @@ test('XLSX: only the edited cells change, formatting stays', async () => {
   assert.match(cellXml(b[SHEET], 'E4'), /A&lt;&amp;&gt; net/);
   assert.doesNotMatch(cellXml(b[SHEET], 'E5'), /<v>|<is>/);
   assert.match(cellXml(b[SHEET], 'F7'), /<v>3.3<\/v>/);
-  const rest = x => edited.reduce((t, c) => t.replace(cellXml(t, c), c), x.replace(/^<\?xml.*?\?>\s*/, '').replace(/\s*\/>/g, '/>'));
+  const rest = x => edited.reduce((t, c) => t.replace(cellXml(t, c), c), x.replace(/^<\?xml.*?\?>\s*/, '').replace(/\s*\/>/g, '/>')
+    .replace(/<([\w:]+)([^<>]*)><\/\1>/g, '<$1$2/>'));      // <v></v> and <v/> are the same
   assert.equal(rest(b[SHEET]), rest(a[SHEET]));
 
   // a second export builds on the first; exporting without changes gives the same file
@@ -148,7 +150,7 @@ test('XLSX: overwriting a shared formula keeps the others and drops the calculat
   const got = await page.evaluate(() => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['x']]), 'S');
-    const z = XLSX.CFB.read(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), { type: 'array' });
+    const z = XLSX.CFB.read(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), { type: 'array' });
     const enc = s => new TextEncoder().encode(s), dec = p => new TextDecoder().decode(Uint8Array.from(XLSX.CFB.find(z, p).content));
     const set = (p, s) => { XLSX.CFB.utils.cfb_del(z, p); XLSX.CFB.utils.cfb_add(z, p, enc(s)); };
     set('/xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
