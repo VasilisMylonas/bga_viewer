@@ -734,7 +734,7 @@ function updateHistory() {
   for (const [k, name, keys] of [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Y']]) {
     const s = steps[k].at(-1);
     $('#' + k).disabled = !s;
-    $('#' + k).title = s ? `${name} the change to ${s.what} (${keys})` : `Nothing to ${k}`;
+    $('#' + k).title = `${name}${s ? ' the change to ' + s.what : ''} (${keys})`;
   }
 }
 $('#undo').onclick = undo;
@@ -1019,21 +1019,6 @@ function setMode(mode) {
 $('#mSelect').onclick = () => setMode('select');
 $('#mMove').onclick = () => setMode('move');
 $('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
-// id -> label; each id needs a <script id="demo-ID" data-src="demo_ID.csv"> tag in index.html
-const DEMOS = [
-  ['bga', 'BGA 18×18, 0.8 mm'],
-  ['vbga', 'Variable pitch (VBGA)'],
-  ['irregular', 'Irregular: missing balls, islands'],
-  ['staggered', 'Staggered / hex rows'],
-  ['rect', 'Rectangular, 0.8 × 0.65 mm pitch'],
-  ['sip', 'Two-die SiP, separately named'],
-  ['wlcsp', 'WLCSP in microns'],
-  ['large', 'Large: 2,376 balls'],
-  ['messy', 'Messy data (warnings)'],
-];
-$('#demoSel').innerHTML += DEMOS.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('');
-$('#demoSel').onchange = e => { if (e.target.value) loadDemo(e.target.value); e.target.value = ''; };
-
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
   $('#vTop').classList.toggle('on', S.dispSide === 'top');
@@ -1104,7 +1089,7 @@ window.addEventListener('drop', e => {
 
 window.addEventListener('resize', resize);
 
-/* ---------------- demo ---------------- */
+/* ---------------- demo packages: used by the tests, not offered in the page ---------------- */
 function loadDemo(which = 'bga') {
   // demo_<which>.csv is inlined by 'make'; unbuilt, src/index.html fetches it (works over http only)
   const el = $('#demo-' + which);

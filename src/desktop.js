@@ -92,9 +92,10 @@ if (Desktop) {
   };
 
   $('#save').hidden = false;
+  $('#fileLabel').title = 'Open a file (Ctrl+O)';
   $('#save').onclick = save;
   $('#export').textContent = 'Save a copy…';
-  $('#export').title = 'Save a copy of the file with the Net and Voltage columns filled in';
+  $('#export').title = 'Save a copy with your nets and voltages (Ctrl+Shift+S)';
   $('#fileHint').textContent = 'Save writes into the file. The first save keeps a backup next to it.';
   $('#fileLabel').onclick = async e => {
     e.preventDefault();

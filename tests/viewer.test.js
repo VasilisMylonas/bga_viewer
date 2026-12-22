@@ -413,3 +413,8 @@ test('find from the top bar', async () => {
   await page.fill('#find', 'nope'); await page.click('#findBtn');
   assert.equal(await text('#findMsg'), 'No match');
 });
+
+test('buttons show their shortcut in the tooltip', async () => {
+  const keys = { undo: 'Ctrl+Z', redo: 'Ctrl+Y', fit: 'F', rotL: 'Shift+R', rotR: 'R', vTop: 'B', vBottom: 'B', find: '/', findBtn: 'Enter', selNone: 'Esc', netApply: 'Enter' };
+  for (const [id, k] of Object.entries(keys)) assert.ok((await page.getAttribute('#' + id, 'title')).endsWith(`(${k})`), id);
+});

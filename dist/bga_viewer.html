@@ -52,9 +52,6 @@
   #fileBox .btns button { flex: 1; }
   .hint { color: var(--muted); font-size: 12px; }
   .warn { color: var(--warn); font-size: 12px; }
-  .keys { border-collapse: collapse; margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .keys td { padding: 1px 10px 1px 0; }
-  .keys td:first-child { color: var(--text); white-space: nowrap; }
 
   main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -166,7 +163,7 @@
     <div id="srcMsg" class="hint"></div>
   </section>
 
-  <section id="viewBox" hidden>
+  <section id="viewBox" class="last" hidden>
     <h2>View</h2>
     <label class="row">Color by <select id="colorMode">
       <option value="bank">Bank</option><option value="volt">Voltage</option><option value="net">Net</option></select></label>
@@ -178,29 +175,16 @@
     </select></label>
     <div class="hint">Check that corner A1 ◤ matches the datasheet.</div>
   </section>
-
-  <section class="last">
-    <h2>Help</h2>
-    <label class="row">Demo <select id="demoSel"><option value="">Load a demo…</option></select></label>
-    <table class="keys">
-      <tr><td>Wheel</td><td>Zoom</td></tr>
-      <tr><td>Ctrl+click</td><td>Add or remove a ball</td></tr>
-      <tr><td>Ctrl+Z, Ctrl+Y</td><td>Undo, redo</td></tr>
-      <tr><td>Esc</td><td>Deselect</td></tr>
-      <tr><td>R, B, F</td><td>Rotate, top/bottom, fit</td></tr>
-      <tr><td>/</td><td>Find</td></tr>
-    </table>
-  </section>
 </aside>
 
 <main id="main">
   <div id="toolbar">
-    <div class="seg"><button id="mSelect" title="Dragging draws a box around balls to select them">Select</button><button id="mMove" title="Dragging moves the view">Move</button></div>
+    <div class="seg"><button id="mSelect" title="Click or drag a box to select balls (Ctrl+click adds or removes one)">Select</button><button id="mMove" title="Drag to move the view">Move</button></div>
     <div class="grp"><button id="undo">Undo</button><button id="redo">Redo</button></div>
-    <div class="grp"><button id="zoomOut" title="Zoom out">−</button><button id="zoomIn" title="Zoom in">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
-    <div class="grp"><button id="rotL" title="Rotate 90° to the left (Shift+R)">⟲ Rotate</button><button id="rotR" title="Rotate 90° to the right (R)">⟳ Rotate</button></div>
+    <div class="grp"><button id="zoomOut" title="Zoom out (mouse wheel)">−</button><button id="zoomIn" title="Zoom in (mouse wheel)">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
+    <div class="grp"><button id="rotL" title="Rotate left (Shift+R)">⟲ Rotate</button><button id="rotR" title="Rotate right (R)">⟳ Rotate</button></div>
     <div class="seg"><button id="vTop" title="View from the top (B)">Top</button><button id="vBottom" title="View from the bottom (B)">Bottom</button></div>
-    <div class="grp" id="findBox"><input type="search" id="find" placeholder="Pin, name or net"><button id="findBtn" title="Find; press again for the next match (Enter)">Find</button><div id="findMsg"></div></div>
+    <div class="grp" id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin, name or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
   </div>
   <div id="stage">
   <canvas id="cv"></canvas>
@@ -216,9 +200,9 @@
 
 <aside class="right">
   <section id="selBox">
-    <h2><span>Selected <span id="selCount"></span></span><button id="selNone">Deselect</button></h2>
+    <h2><span>Selected <span id="selCount"></span></span><button id="selNone" title="Deselect (Esc)">Deselect</button></h2>
     <label class="row">Net <input type="text" id="netInput" list="netNames" autocomplete="off"></label>
-    <div class="under"><button class="primary" id="netApply">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button></div>
+    <div class="under"><button class="primary" id="netApply" title="Set the net of the selected balls (Enter)">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button></div>
     <datalist id="netNames"></datalist>
     <datalist id="voltPresets"></datalist>
   </section>
@@ -5428,7 +5412,7 @@ function updateHistory() {
   for (const [k, name, keys] of [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Y']]) {
     const s = steps[k].at(-1);
     $('#' + k).disabled = !s;
-    $('#' + k).title = s ? `${name} the change to ${s.what} (${keys})` : `Nothing to ${k}`;
+    $('#' + k).title = `${name}${s ? ' the change to ' + s.what : ''} (${keys})`;
   }
 }
 $('#undo').onclick = undo;
@@ -5713,21 +5697,6 @@ function setMode(mode) {
 $('#mSelect').onclick = () => setMode('select');
 $('#mMove').onclick = () => setMode('move');
 $('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
-// id -> label; each id needs a <script id="demo-ID" data-src="demo_ID.csv"> tag in index.html
-const DEMOS = [
-  ['bga', 'BGA 18×18, 0.8 mm'],
-  ['vbga', 'Variable pitch (VBGA)'],
-  ['irregular', 'Irregular: missing balls, islands'],
-  ['staggered', 'Staggered / hex rows'],
-  ['rect', 'Rectangular, 0.8 × 0.65 mm pitch'],
-  ['sip', 'Two-die SiP, separately named'],
-  ['wlcsp', 'WLCSP in microns'],
-  ['large', 'Large: 2,376 balls'],
-  ['messy', 'Messy data (warnings)'],
-];
-$('#demoSel').innerHTML += DEMOS.map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('');
-$('#demoSel').onchange = e => { if (e.target.value) loadDemo(e.target.value); e.target.value = ''; };
-
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
   $('#vTop').classList.toggle('on', S.dispSide === 'top');
@@ -5798,7 +5767,7 @@ window.addEventListener('drop', e => {
 
 window.addEventListener('resize', resize);
 
-/* ---------------- demo ---------------- */
+/* ---------------- demo packages: used by the tests, not offered in the page ---------------- */
 function loadDemo(which = 'bga') {
   // demo_<which>.csv is inlined by 'make'; unbuilt, src/index.html fetches it (works over http only)
   const el = $('#demo-' + which);
@@ -5922,9 +5891,10 @@ if (Desktop) {
   };
 
   $('#save').hidden = false;
+  $('#fileLabel').title = 'Open a file (Ctrl+O)';
   $('#save').onclick = save;
   $('#export').textContent = 'Save a copy…';
-  $('#export').title = 'Save a copy of the file with the Net and Voltage columns filled in';
+  $('#export').title = 'Save a copy with your nets and voltages (Ctrl+Shift+S)';
   $('#fileHint').textContent = 'Save writes into the file. The first save keeps a backup next to it.';
   $('#fileLabel').onclick = async e => {
     e.preventDefault();

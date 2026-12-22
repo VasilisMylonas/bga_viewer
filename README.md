@@ -48,7 +48,7 @@ src/
   csv_patch.js             edits single fields of a CSV file, keeping everything else
   xlsx_patch.js            edits single cells inside an .xlsx file, keeping everything else
   demo_*.csv               demo packages (BGA, VBGA, irregular, staggered, rectangular,
-                           two-die SiP, WLCSP, large, messy data); listed in DEMOS in app.js
+                           two-die SiP, WLCSP, large, messy data); used by the tests
   vendor/xlsx.full.min.js  SheetJS (Apache-2.0, see vendor/xlsx.LICENSE)
 desktop/                   the desktop app (Rust): window, dialogs, reading and saving files
 tests/                     browser tests of the built file (open, edit, export, desktop app)
@@ -59,8 +59,7 @@ Makefile                   inlines every linked file into dist/bga_viewer.html
 `<script … data-src=…></script>` in `src/index.html` with the file's contents. Add new files the
 same way and list them in `SOURCES` in the Makefile.
 
-`src/index.html` also opens directly while editing, except the demo button (browsers block
-reading the demo CSVs from a local page); use the built file for that.
+`src/index.html` also opens directly while editing.
 
 ## Features
 

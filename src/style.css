@@ -45,9 +45,6 @@
   #fileBox .btns button { flex: 1; }
   .hint { color: var(--muted); font-size: 12px; }
   .warn { color: var(--warn); font-size: 12px; }
-  .keys { border-collapse: collapse; margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .keys td { padding: 1px 10px 1px 0; }
-  .keys td:first-child { color: var(--text); white-space: nowrap; }
 
   main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
