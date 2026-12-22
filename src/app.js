@@ -499,7 +499,6 @@ function draw() {
     const col = ballColor(b);
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fillStyle = col; ctx.fill();
-    if (highlighting && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
     const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
     if (t) {
       ctx.fillStyle = textOn(col);
@@ -1025,7 +1024,13 @@ function setMode(mode) {
 }
 $('#mSelect').onclick = () => setMode('select');
 $('#mMove').onclick = () => setMode('move');
-$('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
+function setColorMode(mode) {
+  S.colorMode = mode;
+  $('#cNet').classList.toggle('on', mode === 'net'); $('#cBank').classList.toggle('on', mode === 'bank');
+  draw();
+}
+$('#cNet').onclick = () => setColorMode('net');
+$('#cBank').onclick = () => setColorMode('bank');
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
   $('#vTop').classList.toggle('on', S.dispSide === 'top');
@@ -1118,7 +1123,7 @@ function showError(msg) {
 }
 window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
 
-setMode('select'); updateHistory(); renderSel();
+setMode('select'); setColorMode(S.colorMode); updateHistory(); renderSel();
 viewChanged();
 resize();
 if (typeof XLSX === 'undefined') {

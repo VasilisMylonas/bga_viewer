@@ -442,7 +442,7 @@ test('a bank and a net are highlighted the same way', async () => {
 
 test('several banks and nets can be highlighted together', async () => {
   await open('a.csv', 'Pin,X,Y,Bank,Net\nA1,0,0,1,\nA2,1,0,2,\nA3,2,0,3,GND\nA4,3,0,4,VCC\n');
-  await page.selectOption('#colorMode', 'bank');
+  await page.click('#cBank');
   const rows = () => page.evaluate(() => [...document.querySelectorAll('.bank.sel, .vrow.sel')].map(r => r.dataset.b ?? r.dataset.n));
   const bank = b => page.click(`.bank[data-b="${b}"] .nm`), net = n => page.click(`.vrow[data-n="${n}"] .v`);
   // what is drawn: a dimmed ball lets the background through
@@ -487,7 +487,7 @@ test('balls are colored by net unless bank is chosen', async () => {
   await page.evaluate(() => setNet(S.balls[0], 'N1'));
   let [a, b, c] = await colors();
   assert.ok(a !== b && b === c);                              // only A1 has a net
-  await page.selectOption('#colorMode', 'bank');
+  await page.click('#cBank');
   [a, b, c] = await colors();
   assert.ok(a === b && b !== c);
 });

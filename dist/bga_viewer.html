@@ -74,7 +74,7 @@
   #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); }
   #toolbar .grp { display: flex; gap: 4px; }
-  #toolbar button { white-space: nowrap; }
+  #toolbar button { white-space: nowrap; padding: 4px 8px; }
 
   #selBox input { font-family: var(--mono); }
   .under { margin-left: 86px; }
@@ -84,9 +84,9 @@
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
-  #colorMode { width: auto; }
+  #toolbar .lbl { align-self: center; color: var(--muted); }
   #findBox { position: relative; margin-left: auto; }
-  #findBox input { width: 120px; }
+  #findBox input { width: 100px; }
   #findMsg { position: absolute; z-index: 5; right: 0; top: calc(100% + 14px); padding: 3px 8px; font-size: 12px; white-space: nowrap;
     background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; }
   #findMsg:empty { display: none; }
@@ -178,8 +178,8 @@
     <div class="grp"><button id="zoomOut" title="Zoom out (mouse wheel)">−</button><button id="zoomIn" title="Zoom in (mouse wheel)">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
     <div class="grp"><button id="rotL" title="Rotate left (Shift+R)">⟲</button><button id="rotR" title="Rotate right (R)">⟳</button></div>
     <div class="seg"><button id="vTop" title="View from the top (B)">Top</button><button id="vBottom" title="View from the bottom (B)">Bottom</button></div>
-    <select id="colorMode" title="What the color of the balls shows"><option value="net">Color by net</option><option value="bank">Color by bank</option></select>
-    <div class="grp" id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin, name or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
+    <div class="grp"><span class="lbl">Color by</span><div class="seg"><button id="cNet" title="Balls of the same net have the same color">Net</button><button id="cBank" title="Balls of the same bank have the same color">Bank</button></div></div>
+    <div class="grp" id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
   </div>
   <div id="stage">
   <canvas id="cv"></canvas>
@@ -5172,7 +5172,6 @@ function draw() {
     const col = ballColor(b);
     ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fillStyle = col; ctx.fill();
-    if (highlighting && !dim && r > 2) { ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
     const t = r >= 9 ? netOf(b) || b.pin : '';     // a ball shows its net once it has one, else its pin
     if (t) {
       ctx.fillStyle = textOn(col);
@@ -5698,7 +5697,13 @@ function setMode(mode) {
 }
 $('#mSelect').onclick = () => setMode('select');
 $('#mMove').onclick = () => setMode('move');
-$('#colorMode').onchange = e => { S.colorMode = e.target.value; renderSide(); draw(); };
+function setColorMode(mode) {
+  S.colorMode = mode;
+  $('#cNet').classList.toggle('on', mode === 'net'); $('#cBank').classList.toggle('on', mode === 'bank');
+  draw();
+}
+$('#cNet').onclick = () => setColorMode('net');
+$('#cBank').onclick = () => setColorMode('bank');
 function rotate(d) { S.rot = (S.rot + d + 360) % 360; viewChanged(); }
 function viewChanged() {
   $('#vTop').classList.toggle('on', S.dispSide === 'top');
@@ -5791,7 +5796,7 @@ function showError(msg) {
 }
 window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
 
-setMode('select'); updateHistory(); renderSel();
+setMode('select'); setColorMode(S.colorMode); updateHistory(); renderSel();
 viewChanged();
 resize();
 if (typeof XLSX === 'undefined') {

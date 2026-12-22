@@ -67,7 +67,7 @@
   #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); }
   #toolbar .grp { display: flex; gap: 4px; }
-  #toolbar button { white-space: nowrap; }
+  #toolbar button { white-space: nowrap; padding: 4px 8px; }
 
   #selBox input { font-family: var(--mono); }
   .under { margin-left: 86px; }
@@ -77,9 +77,9 @@
   .alts span { font-family: var(--mono); font-size: 11px; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 3px; padding: 0 5px; }
   .alts span.hit { border-color: #ff5d8f; color: #ffb3c9; }
-  #colorMode { width: auto; }
+  #toolbar .lbl { align-self: center; color: var(--muted); }
   #findBox { position: relative; margin-left: auto; }
-  #findBox input { width: 120px; }
+  #findBox input { width: 100px; }
   #findMsg { position: absolute; z-index: 5; right: 0; top: calc(100% + 14px); padding: 3px 8px; font-size: 12px; white-space: nowrap;
     background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; }
   #findMsg:empty { display: none; }
