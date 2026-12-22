@@ -52,19 +52,19 @@
 <main id="main">
   <div id="toolbar">
     <div class="seg"><button id="mSelect" title="Click or drag a box to select balls (Ctrl+click adds or removes one)">Select</button><button id="mMove" title="Drag to move the view">Move</button></div>
-    <div class="grp"><button id="undo">Undo</button><button id="redo">Redo</button></div>
-    <div class="grp"><button id="zoomOut" title="Zoom out (mouse wheel)">−</button><button id="zoomIn" title="Zoom in (mouse wheel)">+</button><button id="fit" title="Show the whole package (F)">Fit</button></div>
-    <div class="grp"><button id="rotL" title="Rotate left (Shift+R)">⟲</button><button id="rotR" title="Rotate right (R)">⟳</button></div>
+    <div class="seg"><button id="undo">Undo</button><button id="redo">Redo</button></div>
+    <div class="seg"><button id="zoomOut" class="icon" title="Zoom out (mouse wheel)" aria-label="Zoom out (mouse wheel)"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M5 12h14"/></svg></button><button id="zoomIn" class="icon" title="Zoom in (mouse wheel)" aria-label="Zoom in (mouse wheel)"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M5 12h14M12 5v14"/></svg></button><button id="fit" title="Show the whole package (F)">Fit</button></div>
+    <div class="seg"><button id="rotL" class="icon" title="Rotate left (Shift+R)" aria-label="Rotate left (Shift+R)"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 4v6h6M4.6 10a8 8 0 1 1-.4 4"/></svg></button><button id="rotR" class="icon" title="Rotate right (R)" aria-label="Rotate right (R)"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M20 4v6h-6M19.4 10a8 8 0 1 0 .4 4"/></svg></button></div>
     <div class="seg"><button id="vTop" title="View from the top (B)">Top</button><button id="vBottom" title="View from the bottom (B)">Bottom</button></div>
     <div class="seg"><button id="cNet" title="Color the balls by net">Nets</button><button id="cBank" title="Color the balls by bank">Banks</button></div>
-    <div class="grp" id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
+    <div id="findBox"><input type="search" id="find" title="Find a pin, name, alt name or net (/)" placeholder="Pin or net"><button id="findBtn" title="Find, or go to the next match (Enter)">Find</button><div id="findMsg"></div></div>
   </div>
   <div id="stage">
   <canvas id="cv"></canvas>
-  <canvas id="compass" width="90" height="90"></canvas>
-  <div id="viewBadge">TOP VIEW</div>
+  <canvas id="compass"></canvas>
+  <div id="viewBadge" hidden></div>
   <div id="empty">
-    <div class="big">Open a CSV or Excel ballout with X, Y, Pin, Bank columns</div>
+    <div>Open a CSV or Excel ballout with X, Y, Pin, Bank columns</div>
   </div>
   <div id="notice" hidden><span id="noticeText"></span> <button id="noticeReload" hidden>Reload</button></div>
   <div id="tip"></div>
@@ -75,7 +75,7 @@
   <section id="selBox">
     <h2><span>Selected <span id="selCount"></span></span><button id="selNone" title="Deselect (Esc)">Deselect</button></h2>
     <label class="row">Net <input type="text" id="netInput" list="netNames" autocomplete="off"></label>
-    <div class="under"><button class="primary" id="netApply" title="Set the net of the selected balls (Enter)">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button></div>
+    <div class="btns"><button class="primary" id="netApply" title="Set the net of the selected balls (Enter)">Set</button><button id="netClear" title="Remove the net from the selected balls">Clear</button></div>
     <datalist id="netNames"></datalist>
     <datalist id="voltPresets"></datalist>
   </section>
@@ -93,7 +93,7 @@
 </aside>
 
 <footer>
-  <span id="stBalls">—</span><span id="stPitch"></span><span id="stSkip"></span>
+  <span id="stBalls"></span><span id="stPitch"></span><span id="stSkip"></span>
   <span class="sp"></span><span id="stCursor"></span>
 </footer>
 

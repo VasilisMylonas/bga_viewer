@@ -434,7 +434,8 @@ function fitView() {
   const swap = S.rot === 90 || S.rot === 270;
   const w = (x1 - x0) + 2 * pad, h = (y1 - y0) + 2 * pad;
   const [sw, sh] = swap ? [h, w] : [w, h];
-  S.scale = Math.min((W - 40) / sw, (H - 40) / sh);
+  // above and below there is room for the view badge and the X/Y arrows, so they don't cover the labels
+  S.scale = Math.min((W - 40) / sw, (H - 2 * COMPASS) / sh);
   S.panX = 0; S.panY = 0;
   draw();
 }
@@ -445,8 +446,9 @@ function draw() {
   ctx.fillStyle = '#0f1115'; ctx.fillRect(0, 0, W, H);
   drawCompass();
   const badge = $('#viewBadge');
-  badge.textContent = (S.dispSide === 'top' ? 'TOP VIEW' : 'BOTTOM VIEW') + (S.rot ? ` · ${S.rot}°` : '');
+  badge.textContent = (S.dispSide === 'top' ? 'Top view' : 'Bottom view') + (S.rot ? ` · ${S.rot}°` : '');
   badge.className = S.dispSide;
+  badge.hidden = !S.balls.length;
   if (!S.balls.length || !S.bbox) return;
 
   // package outline
@@ -534,21 +536,22 @@ function draw() {
   }
 }
 
+const COMPASS = 48;
 function drawCompass() {
-  const c = $('#compass'), g = c.getContext('2d');
-  const d = window.devicePixelRatio || 1;
-  if (c.width !== 90 * d) { c.width = 90 * d; c.height = 90 * d; c.style.width = '90px'; c.style.height = '90px'; }
-  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, 90, 90);
+  const c = $('#compass'), g = c.getContext('2d'), d = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(COMPASS * d)) { c.width = c.height = Math.round(COMPASS * d); c.style.width = c.style.height = COMPASS + 'px'; }
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, COMPASS, COMPASS);
   if (!S.balls.length) return;
-  const o = [45, 45];
   const dir = (dx, dy) => {
     const save = [S.scale, S.panX, S.panY]; S.scale = 1; S.panX = 0; S.panY = 0;
     const a = toScreen(S.cx, S.cy), b = toScreen(S.cx + dx, S.cy + dy);
     [S.scale, S.panX, S.panY] = save;
     return [b[0] - a[0], b[1] - a[1]];
   };
-  for (const [lbl, v, col] of [['+X', dir(1, 0), '#ef6f6f'], ['+Y', dir(0, S.yDown ? -1 : 1), '#6fd08c']]) {
-    const e = [o[0] + v[0] * 22, o[1] + v[1] * 22];
+  const x = dir(1, 0), y = dir(0, S.yDown ? -1 : 1);
+  const o = [0, 1].map(i => COMPASS / 2 - 13 * (x[i] + y[i]));      // so that both arrows are centered, whichever way they point
+  for (const [lbl, v, col] of [['X', x, '#ef6f6f'], ['Y', y, '#6fd08c']]) {
+    const e = [o[0] + v[0] * 20, o[1] + v[1] * 20];
     g.strokeStyle = g.fillStyle = col; g.lineWidth = 2;
     g.beginPath(); g.moveTo(...o); g.lineTo(...e); g.stroke();
     const ang = Math.atan2(v[1], v[0]);
@@ -556,7 +559,7 @@ function drawCompass() {
     g.lineTo(e[0] - 6 * Math.cos(ang - 0.45), e[1] - 6 * Math.sin(ang - 0.45));
     g.lineTo(e[0] - 6 * Math.cos(ang + 0.45), e[1] - 6 * Math.sin(ang + 0.45)); g.fill();
     g.font = '11px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(lbl, o[0] + v[0] * 34, o[1] + v[1] * 34);
+    g.fillText(lbl, o[0] + v[0] * 28, o[1] + v[1] * 28);
   }
 }
 
@@ -636,11 +639,11 @@ function showTip(b, x, y) {
   });
   const v = voltOf(b.bank);
   const net = netOf(b);
-  tip.innerHTML = `<b>${esc(b.pin || '(no pin)')}</b>` + (b.name ? ` <b style="font-weight:400">${esc(b.name)}</b>` : '') +
+  tip.innerHTML = `<b>${esc(b.pin || '(no pin)')}</b>` + (b.name ? ` <b>${esc(b.name)}</b>` : '') +
     altHtml(b) +
-    `<table><tr><td>Net</td><td>${net ? '<b>' + esc(net) + '</b>' : '<span style="color:#8a93a3">unset</span>'}</td></tr>` +
+    `<table><tr><td>Net</td><td>${net ? '<b>' + esc(net) + '</b>' : '<span class="unset">unset</span>'}</td></tr>` +
     `<tr><td>Bank</td><td>${esc(b.bank || '—')}</td></tr>` +
-    `<tr><td>Voltage</td><td>${v ? esc(fmtV(v)) : '<span style="color:#8a93a3">unset</span>'}</td></tr>` +
+    `<tr><td>Voltage</td><td>${v ? esc(fmtV(v)) : '<span class="unset">unset</span>'}</td></tr>` +
     `<tr><td>X, Y</td><td>${esc(cellStr(b.row[S.map.x]))}, ${esc(cellStr(b.row[S.map.y]))}</td></tr>${extra}</table>`;
   tip.style.display = 'block';
   const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -783,12 +786,12 @@ function renderSide() {
   $('#netlist').innerHTML = ns.map(n => {
     const pins = byN.get(n), off = S.hidden.has(n), label = `${off ? 'Show' : 'Hide'} ${esc(n)}`;
     return `<div class="vrow${S.hiNets.has(n) ? ' sel' : ''}${off ? ' off' : ''}" data-n="${esc(n)}" title="Highlight ${esc(n)} (Ctrl+click to add or remove it)"><span class="sw" style="background:${hashColor(n)}"></span>
-      <span class="v" style="overflow:hidden;text-overflow:ellipsis">${esc(n)}</span>
+      <span class="v">${esc(n)}</span>
       <span class="b">${pins.length > 2 ? pins.length + ' balls' : pins.map(esc).join(', ')}</span>
       <button class="eye" title="${label}" aria-label="${label}">${off ? EYE_OFF : EYE}</button></div>`;
   }).join('') || '<div class="hint">No nets yet.</div>';
 }
-const eye = extra => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${extra}</svg>`;
+const eye = extra => `<svg viewBox="0 0 24 24" width="15" height="15"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${extra}</svg>`;
 const EYE = eye(''), EYE_OFF = eye('<path d="M4 20 20 4"/>');
 // A click highlights only this one (or nothing, if it already was the only one); Ctrl+click adds or removes it.
 function clickHighlight(e, which, key) {
@@ -837,7 +840,7 @@ function scrollBankIntoView() {
 }
 
 function updateStatus() {
-  $('#stBalls').textContent = S.balls.length ? `${S.balls.length} balls · ${S.banks.length} banks` : '—';
+  $('#stBalls').textContent = S.balls.length ? `${S.balls.length} balls · ${S.banks.length} banks` : '';
   const vp = S.pitchMax > S.pitchMin * 1.15;   // more than ~15 % spread: variable pitch
   $('#stPitch').textContent = S.balls.length < 2 ? ''
     : vp ? `variable pitch ${fmtN(S.pitchMin)}–${fmtN(S.pitchMax)}` : `pitch ≈ ${fmtN(S.pitch)}`;
@@ -1145,7 +1148,7 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 function showError(msg) {
   const el = $('#empty');
   el.style.display = 'flex';
-  el.innerHTML = `<div class="big" style="color:#f5b041">${esc(msg)}</div>`;
+  el.innerHTML = `<div class="warn">${esc(msg)}</div>`;
 }
 window.addEventListener('error', e => { if (!S.balls.length) showError(e.message); });
 
